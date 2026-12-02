@@ -1,0 +1,14 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/.venv/
+backend/uploads/attachments/*
+backend/generated_pdfs/*
+!backend/uploads/attachments/.gitkeep
+!backend/generated_pdfs/.gitkeep
+frontend/node_modules/
+frontend/dist/
