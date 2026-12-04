@@ -129,7 +129,7 @@ export function VerifyOwnerEmailPage() {
       body: JSON.stringify({ token }),
     })
       .then((result) => setMessage(result.message))
-      .catch((err) => setError(err.message));
+      .catch((err) => setError(getApiErrorMessage(err, 'Email verification failed. Please request a new link.')));
   }, [token]);
 
   return (

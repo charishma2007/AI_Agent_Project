@@ -1,5 +1,12 @@
 export const TOKEN_KEY = 'rk_owner_token';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function apiUrl(path) {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
 }
@@ -53,7 +60,7 @@ export async function apiFetch(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const resp = await fetch(path, { ...options, headers });
+  const resp = await fetch(apiUrl(path), { ...options, headers });
   if (resp.status === 401) {
     setStoredToken('');
     if (!window.location.pathname.includes('/login')) {
@@ -73,7 +80,7 @@ export async function fetchFileBlob(path) {
   const protectedPath = path.startsWith('/pdfs/')
     ? `/api/legacy-business-files/${encodeURIComponent(path.split('/').pop())}`
     : path;
-  const resp = await fetch(protectedPath, {
+  const resp = await fetch(apiUrl(protectedPath), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (resp.status === 401) {
@@ -109,7 +116,7 @@ export async function uploadAttachment(file) {
 
 export async function streamAgentCommand({ conversationId, message, attachments = [], onStage }) {
   const token = getStoredToken();
-  const resp = await fetch('/api/agent/stream', {
+  const resp = await fetch(apiUrl('/api/agent/stream'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

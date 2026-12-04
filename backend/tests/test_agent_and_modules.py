@@ -1,5 +1,6 @@
 """Comprehensive automated tests covering Functional Tests 1-15."""
 
+import importlib
 import json
 import logging
 import os
@@ -10,20 +11,23 @@ import sys
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import URL, make_url
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
+from app import database as database_module
 from app.agent.action_executor import confirm_pending_action
 from app.agent.orchestrator import run_agent_turn
 from app.agent.tools import execute_tool
+from app.config import PROJECT_ROOT, Settings
 from app.database import (
     Base,
     SessionLocal,
     backfill_legacy_tenant_data,
-    engine,
     ensure_invoice_whatsapp_columns,
     ensure_owner_identity_columns,
     ensure_owner_scoped_catalog_uniques,
@@ -32,9 +36,11 @@ from app.database import (
 )
 from app.demo_samples import DEMO_IMAGE_FILES
 from app.main import app
+main_module = importlib.import_module("app.main")
 from app.models import (
     AIConversation,
     BusinessOwner,
+    Category,
     Customer,
     ExchangeRecord,
     InventoryTransaction,
@@ -54,6 +60,52 @@ from app.seed import DEMO_PRODUCTS, seed_database
 from app.services.monitoring_service import generate_business_report, run_business_monitoring_scan
 from app.services.product_service import execute_create_product
 from app.services.supplier_return_service import check_return_eligibility, compare_suppliers
+
+
+def test_relative_sqlite_database_url_is_anchored_to_repository_root():
+    original_cwd = Path.cwd()
+    try:
+        os.chdir(BACKEND_DIR)
+        configured_url = Settings(database_url="sqlite:///./rk_fashion.db").database_url
+    finally:
+        os.chdir(original_cwd)
+
+    assert Path(make_url(configured_url).database) == PROJECT_ROOT / "rk_fashion.db"
+
+
+def test_sqlite_records_survive_a_fresh_engine(tmp_path):
+    database_url = URL.create("sqlite", database=str(tmp_path / "restart-check.db"))
+    first_engine = create_engine(database_url, future=True)
+    Base.metadata.create_all(first_engine)
+    first_sessions = sessionmaker(bind=first_engine, future=True)
+    db = first_sessions()
+    try:
+        owner = BusinessOwner(
+            username="restart-check-owner",
+            email="restart-check@example.invalid",
+            full_name="Restart Check",
+            password_hash="test-hash",
+        )
+        db.add(owner)
+        db.flush()
+        owner_id = owner.id
+        with tenant_scope(owner_id):
+            db.add(Category(name="Restart Check", slug="restart-check"))
+            db.commit()
+    finally:
+        db.close()
+        first_engine.dispose()
+
+    second_engine = create_engine(database_url, future=True)
+    second_sessions = sessionmaker(bind=second_engine, future=True)
+    db = second_sessions()
+    try:
+        with tenant_scope(owner_id):
+            category = db.query(Category).filter(Category.slug == "restart-check").one()
+            assert category.owner_id == owner_id
+    finally:
+        db.close()
+        second_engine.dispose()
 
 
 def test_legacy_invoice_schema_gets_whatsapp_columns_idempotently():
@@ -172,10 +224,33 @@ def test_legacy_schema_tenant_upgrade_preserves_owner_and_scopes_catalog_uniques
         migration_engine.dispose()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def isolated_test_database(tmp_path_factory):
+    original_engine = database_module.engine
+    original_main_engine = main_module.engine
+    original_bind = SessionLocal.kw["bind"]
+    test_db_path = tmp_path_factory.mktemp("rk-fashion-test-db") / "test.db"
+    test_engine = create_engine(
+        URL.create("sqlite", database=str(test_db_path)),
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+    event.listen(test_engine, "connect", database_module._set_sqlite_pragma)
+    SessionLocal.configure(bind=test_engine)
+    database_module.engine = test_engine
+    main_module.engine = test_engine
+    Base.metadata.create_all(bind=test_engine)
+    try:
+        yield
+    finally:
+        SessionLocal.configure(bind=original_bind)
+        database_module.engine = original_engine
+        main_module.engine = original_main_engine
+        test_engine.dispose()
+
+
 @pytest.fixture(scope="module")
-def client():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+def client(isolated_test_database):
     db = SessionLocal()
     try:
         seed_database(db)
@@ -943,7 +1018,8 @@ def test_18_multilingual_pdfs_preferences_and_ai_routing(client, owner_headers):
             resp = client.post(f"/api/documents/{dtype}/{num}/render?lang={lang}", headers=owner_headers)
             assert resp.status_code == 200, f"Failed {dtype} {num} {lang}: {resp.text}"
             pdf_url = resp.json()["pdf_url"]
-            pdf_file = pdfs_dir / Path(pdf_url).name
+            pdf_parts = pdf_url.rstrip("/").split("/")
+            pdf_file = pdfs_dir / pdf_parts[-2] / pdf_parts[-1]
             assert pdf_file.exists()
             text = "\n".join(page.extract_text() or "" for page in PdfReader(str(pdf_file)).pages)
             assert preserved_id in text
@@ -953,7 +1029,8 @@ def test_18_multilingual_pdfs_preferences_and_ai_routing(client, owner_headers):
     for lang in ("te", "hi", "en"):
         rep = client.post(f"/api/reports/generate-daily?lang={lang}", headers=owner_headers)
         assert rep.status_code == 200
-        pdf_file = pdfs_dir / Path(rep.json()["pdf_url"]).name
+        pdf_parts = rep.json()["pdf_url"].rstrip("/").split("/")
+        pdf_file = pdfs_dir / pdf_parts[-2] / pdf_parts[-1]
         assert pdf_file.exists()
 
     # 3. Telugu / Tenglish / Hindi / Hinglish AI tool selection & response check
@@ -1368,4 +1445,34 @@ def test_gmail_app_password_display_spaces_are_removed(monkeypatch):
     smtp.starttls.assert_called_once()
     smtp.login.assert_called_once_with(username, "abcdefghijklmnop")
     smtp.send_message.assert_called_once()
+
+
+def test_verification_email_uses_configured_frontend_base_url(monkeypatch):
+    import app.routers.auth_router as auth_router_module
+
+    delivered = []
+    configured_base = "https://frontend.example.invalid/"
+    monkeypatch.setattr(
+        auth_router_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            frontend_base_url=configured_base,
+            auth_token_expire_minutes=30,
+        ),
+    )
+    monkeypatch.setattr(
+        auth_router_module,
+        "send_auth_email",
+        lambda *args: delivered.append(args),
+    )
+    owner = SimpleNamespace(
+        email="owner@example.invalid",
+        full_name="Test Owner",
+        business_name="Test Shop",
+    )
+
+    auth_router_module._send_owner_email(owner, "test-token", "verify_email")
+
+    assert len(delivered) == 1
+    assert f"{configured_base.rstrip('/')}/verify-email?token=test-token" in delivered[0][2]
 

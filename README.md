@@ -50,11 +50,13 @@ SQLite Relational Database + ReportLab PDFs + APScheduler Proactive Monitoring
 - **Frontend:** React 18, Vite, Tailwind CSS, React Router, Lucide Icons, Recharts
 - **Backend:** Python 3.13, FastAPI, Pydantic, SQLAlchemy 2, APScheduler, ReportLab, PyJWT, bcrypt
 - **AI Agent:** Groq API native function calling (`llama-3.3-70b-versatile` + optional vision model `meta-llama/llama-4-scout-17b-16e-instruct`)
-- **Database & Storage:** SQLite (`backend/rk_fashion.db`), local persistent uploads (`backend/uploads/`) & PDFs (`backend/generated_pdfs/`)
+- **Database & Storage:** SQLite (`rk_fashion.db`, selected by `DATABASE_URL`), local persistent uploads (`backend/uploads/`) & PDFs (`backend/generated_pdfs/`)
 
 ---
 
 ## Environment Configuration
+
+SQLite URLs such as `sqlite:///./rk_fashion.db` resolve relative to the repository root, independent of whether FastAPI is launched from the root or `backend/` directory.
 
 1. Copy `.env.example` to `.env` in the project root:
    ```bash
@@ -105,7 +107,17 @@ AUTH_TOKEN_EXPIRE_MINUTES=30
 
 For Gmail, use `smtp.gmail.com`, port `587`, and TLS. Set `SMTP_USERNAME` and `SMTP_FROM_EMAIL` to the sending Gmail address, and use a Google App Password in `SMTP_PASSWORD` (enter its 16 characters without display spaces). The backend reads `.env` from the repository root; `.env.example` is only a template. Restart the backend after updating `.env`.
 
-In production, use a unique high-entropy `JWT_SECRET_KEY`, serve the application over HTTPS, and configure the SMTP sender with your email provider. The example environment file contains placeholders only.
+Local development keeps `FRONTEND_BASE_URL=http://localhost:5173`. No frontend deployment URL is configured in this repository. Do not use the local value for email links sent to users on other devices: set `FRONTEND_BASE_URL` in the production backend environment to the actual HTTPS origin assigned to the deployed frontend, with no trailing slash. Set `CORS_ORIGINS` to include that same frontend origin. For a separately hosted backend, set `VITE_API_BASE_URL` in the frontend build environment to the actual backend origin; alternatively, configure the frontend host to proxy `/api` to the backend. These settings are environment-specific, so local values remain unchanged.
+
+The frontend already handles `/verify-email` with React Router and posts the query-string token to `/api/auth/verify-email`. Vite serves the app for direct nested routes in development. In production, configure the selected static host to serve `index.html` for `/verify-email` (an SPA fallback/rewrite) and to route `/api` to the backend. The hosting provider is not specified here, so no provider-specific rewrite file or deployment URL has been assumed.
+
+To test from another device after deployment:
+1. Configure the production backend’s `FRONTEND_BASE_URL` and `CORS_ORIGINS` with the actual frontend origin; configure the frontend’s `VITE_API_BASE_URL` if the backend is on a different origin.
+2. Verify the frontend host’s `/verify-email` SPA fallback and backend `/api/auth/verify-email` routing.
+3. Register with an email account you can access, open the email on the other device, and follow its link. The page should report success; then sign in from that device.
+4. Confirm the owner’s `business_owners.is_email_verified` value is true in the configured SQLite database. The backend verifies the token hash and commits the owner update.
+
+In production, use a unique high-entropy `JWT_SECRET_KEY`, serve the application over HTTPS, and configure the SMTP sender with your email provider. Keep real credentials only in deployment secrets or the ignored local `.env`; credential fields in `.env.example` are placeholders.
 
 ### 2. Frontend Setup
 ```powershell

@@ -6,6 +6,7 @@ import secrets
 from typing import List
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -27,7 +28,27 @@ class Settings(BaseSettings):
     groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
 
     # Database
-    database_url: str = f"sqlite:///{(BASE_DIR / 'rk_fashion.db').as_posix()}"
+    database_url: str = f"sqlite:///{(PROJECT_ROOT / 'rk_fashion.db').as_posix()}"
+
+    @field_validator("database_url")
+    @classmethod
+    def resolve_relative_sqlite_database(cls, value: str) -> str:
+        """Resolve relative SQLite paths from the repository, not the process CWD."""
+        url = make_url(value)
+        if (
+            not url.drivername.startswith("sqlite")
+            or not url.database
+            or url.database == ":memory:"
+            or url.database.startswith("file:")
+        ):
+            return value
+
+        database_path = Path(url.database).expanduser()
+        if not database_path.is_absolute():
+            database_path = PROJECT_ROOT / database_path
+        return url.set(database=database_path.resolve().as_posix()).render_as_string(
+            hide_password=False
+        )
 
     # Security & JWT
     jwt_secret_key: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
