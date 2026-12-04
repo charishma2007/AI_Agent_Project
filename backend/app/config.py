@@ -2,7 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+import secrets
 from typing import List
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,9 +30,24 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(BASE_DIR / 'rk_fashion.db').as_posix()}"
 
     # Security & JWT
-    jwt_secret_key: str = "rk-fashion-world-dev-secret-change-in-production"
+    jwt_secret_key: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
+    auth_token_expire_minutes: int = 30
+
+    # Owner authentication email delivery
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_use_tls: bool = True
+    frontend_base_url: str = "http://localhost:5173"
+
+    @field_validator("jwt_secret_key", mode="before")
+    @classmethod
+    def generate_jwt_secret_when_empty(cls, value):
+        return value or secrets.token_urlsafe(48)
 
     # CORS
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

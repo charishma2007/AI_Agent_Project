@@ -372,14 +372,54 @@ MODULE_TOOL_GROUPS: Dict[str, List[str]] = {
 }
 
 MODULE_KEYWORDS: Dict[str, Tuple[str, ...]] = {
-    "inventory": ("stock", "inventory", "available", "quantity", "qty", "units", "pieces", "pcs", "low-stock", "low stock", "out of stock", "unsold", "enni", "unnayi", "add cheyyi", "threshold"),
-    "product": ("add product", "new product", "create product", "update product", "deactivate product", "collection", "catalog", "price", "prices", "image", "photo", "upload"),
-    "order": ("order", "ord-", "customer", "cancel", "pickup", "status", "convert"),
-    "billing": ("quotation", "quote", "qt-", "invoice", "inv-", "bill", "billing", "payment", "paid", "outstanding", "due", "discount", "margin", "profit", "wholesale"),
-    "supplier": ("supplier", "restock", "replenish", "purchase order", "po-", "po ", "received", "receipt", "delivery", "overdue", "compare"),
-    "return": ("return", "exchange", "damaged", "resellable", "refund", "replace"),
-    "report": ("report", "summary", "analytics", "sales", "revenue", "alert", "insight", "recommend", "daily", "weekly", "monthly", "today", "unsold"),
-    "settings": ("setting", "rule", "threshold", "policy", "window", "moq", "mode"),
+    "inventory": (
+        "stock", "inventory", "available", "quantity", "qty", "units", "pieces", "pcs",
+        "low-stock", "low stock", "out of stock", "unsold", "threshold",
+        # Tenglish & Telugu
+        "enni", "undhi", "undi", "unnayi", "unna", "add cheyyi", "chupinchu", "list cheyyi",
+        "స్టాక్", "నిల్వ", "ఎన్ని", "ఉంది", "ఉన్నాయి", "తక్కువ",
+        # Hinglish & Hindi
+        "kitna", "kitne", "kitni", "hai", "batao", "dikhao", "bacha", "khatam",
+        "स्टॉक", "कितना", "कितने", "कम", "उपलब्ध",
+    ),
+    "product": (
+        "add product", "new product", "create product", "update product", "deactivate product",
+        "collection", "catalog", "price", "prices", "image", "photo", "upload",
+        "ధర", "ప్రొడక్ట్", "కలెక్షన్", "ఫోటో",
+        "उत्पाद", "प्रोडक्ट", "कलेक्शन", "कीमत", "दाम", "फ़ोटो", "नया",
+    ),
+    "order": (
+        "order", "ord-", "customer", "cancel", "pickup", "status", "convert",
+        "ఆర్డర్", "కస్టమర్", "రద్దు",
+        "ऑर्डर", "ग्राहक", "रद्द", "बनाओ",
+    ),
+    "billing": (
+        "quotation", "quote", "qt-", "invoice", "inv-", "bill", "billing", "payment",
+        "paid", "outstanding", "due", "discount", "margin", "profit", "wholesale",
+        "కొటేషన్", "బిల్లు", "ఇన్వాయిస్", "చెల్లింపు", "బాకీ", "డబ్బులు",
+        "कोटेशन", "बिल", "चालान", "भुगतान", "बकाया", "रसीद", "पैसे", "छूट",
+    ),
+    "supplier": (
+        "supplier", "restock", "replenish", "purchase order", "po-", "po ", "received",
+        "receipt", "delivery", "overdue", "compare",
+        "సప్లయర్", "రీస్టాక్", "కొనుగోలు", "వచ్చింది", "పోల్చు",
+        "सप्लायर", "रीस्टॉक", "खरीद", "आया", "तुलना",
+    ),
+    "return": (
+        "return", "exchange", "damaged", "resellable", "refund", "replace",
+        "రిటర్న్", "ఎక్స్ఛేంజ్", "మార్పు", "పాడైంది",
+        "वापसी", "रिटर्न", "बदलो", "एक्सचेंज", "खराब", "रिफंड",
+    ),
+    "report": (
+        "report", "summary", "analytics", "sales", "revenue", "alert", "insight",
+        "recommend", "daily", "weekly", "monthly", "today", "unsold",
+        "రిపోర్ట్", "నివేదిక", "అమ్మకాలు", "ఈరోజు", "హెచ్చరికలు",
+        "रिपोर्ट", "बिक्री", "आज", "सारांश", "अलर्ट",
+    ),
+    "settings": (
+        "setting", "rule", "threshold", "policy", "window", "moq", "mode",
+        "సెట్టింగ్", "నియమం", "సెట్టింగ్స్", "नियम", "सेटिंग",
+    ),
 }
 
 ACTION_CATEGORY_TO_GROUP: Dict[str, str] = {
@@ -430,7 +470,7 @@ def select_relevant_tools(
     low = user_message.lower().strip()
     is_pure_confirm_or_cancel = bool(
         pending_action
-        and any(w in low for w in ("yes", "proceed", "confirm", "cancel", "decline", "okay", "ok", "do it", "cheyyi", "వద్దు", "సరే"))
+        and any(w in low for w in ("yes", "proceed", "confirm", "cancel", "decline", "okay", "ok", "do it", "cheyyi", "అవును", "వద్దు", "సరే", "हाँ", "ठीक", "रद्द", "करो"))
         and len(low.split()) <= 8
     )
 

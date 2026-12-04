@@ -7,7 +7,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.database import Base, SessionLocal, engine
+from app.database import (
+    Base,
+    SessionLocal,
+    engine,
+    backfill_legacy_tenant_data,
+    ensure_invoice_whatsapp_columns,
+    ensure_owner_identity_columns,
+    ensure_tenant_columns,
+    ensure_owner_scoped_catalog_uniques,
+)
 from app.routers import agent_router, auth_router, modules_router
 from app.scheduler import start_scheduler, stop_scheduler
 from app.seed import seed_database
@@ -16,6 +25,11 @@ from app.seed import seed_database
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    ensure_owner_identity_columns(engine)
+    ensure_tenant_columns(engine)
+    backfill_legacy_tenant_data(engine)
+    ensure_owner_scoped_catalog_uniques(engine)
+    ensure_invoice_whatsapp_columns(engine)
     db = SessionLocal()
     try:
         seed_database(db)
@@ -43,8 +57,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/uploads", StaticFiles(directory=str(settings.uploads_dir)), name="uploads")
-app.mount("/pdfs", StaticFiles(directory=str(settings.pdfs_dir)), name="pdfs")
+app.mount(
+    "/uploads/products",
+    StaticFiles(directory=str(settings.uploads_dir / "products")),
+    name="product_images",
+)
 
 app.include_router(auth_router.router)
 app.include_router(agent_router.router)

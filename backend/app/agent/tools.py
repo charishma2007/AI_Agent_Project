@@ -1,6 +1,7 @@
 """Groq-compatible tool schemas and validated backend tool dispatcher for the Central AI Agent."""
 
 import base64
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session, joinedload
 
@@ -11,6 +12,7 @@ from app.agent.action_executor import (
     get_latest_pending_action,
 )
 from app.config import get_settings
+from app.database import current_tenant_owner_id
 from app.models import (
     BusinessSettings,
     Order,
@@ -731,9 +733,22 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
 def _analyze_image_with_groq(image_url: str, owner_notes: str = "") -> Dict[str, Any]:
     settings = get_settings()
     rel = image_url.lstrip("/")
-    if rel.startswith("uploads/"):
+    if rel.startswith("api/agent/uploads/"):
+        parts = Path(rel).parts
+        owner_id = current_tenant_owner_id()
+        if len(parts) != 5 or not parts[3].isdigit() or int(parts[3]) != owner_id:
+            return {"vision_used": False, "note": "The uploaded image is not available in this business workspace."}
+        filename = Path(parts[4]).name
+        if filename != parts[4]:
+            return {"vision_used": False, "note": "The uploaded image path is invalid."}
+        local_path = settings.uploads_dir / "attachments" / str(owner_id) / filename
+    elif rel.startswith("uploads/"):
+        if rel.startswith("uploads/attachments/") and current_tenant_owner_id() != 1:
+            return {"vision_used": False, "note": "The uploaded image is not available in this business workspace."}
         rel = rel[len("uploads/"):]
-    local_path = settings.uploads_dir / rel
+        local_path = settings.uploads_dir / rel
+    else:
+        local_path = settings.uploads_dir / rel
     if not local_path.exists():
         return {"vision_used": False, "note": f"Uploaded image path {image_url} saved; file inspection unavailable."}
 

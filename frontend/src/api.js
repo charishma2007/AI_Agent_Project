@@ -12,6 +12,39 @@ export function setStoredToken(token, rememberMe = true) {
   }
 }
 
+function messageFromPayload(payload) {
+  if (typeof payload === 'string') return payload.trim();
+  if (Array.isArray(payload)) {
+    return payload.map(messageFromPayload).filter(Boolean).join('\n');
+  }
+  if (payload && typeof payload === 'object') {
+    for (const key of ['detail', 'message', 'error', 'msg']) {
+      const message = messageFromPayload(payload[key]);
+      if (message) return message;
+    }
+  }
+  return '';
+}
+
+export function getApiErrorMessage(error, fallback = 'Something went wrong. Please try again.') {
+  const responseData = error && typeof error === 'object' ? error.response?.data : null;
+  const apiMessage = messageFromPayload(responseData) || messageFromPayload(error?.data);
+  if (apiMessage) return apiMessage;
+
+  const code = error && typeof error === 'object' ? error.code : '';
+  const message = messageFromPayload(error);
+  if (
+    error instanceof TypeError
+    || code === 'ERR_NETWORK'
+    || code === 'ECONNABORTED'
+    || message === 'Network Error'
+    || message === 'Failed to fetch'
+  ) {
+    return 'Unable to reach the server. Check your connection and try again.';
+  }
+  return message && message !== '[object Object]' ? message : fallback;
+}
+
 export async function apiFetch(path, options = {}) {
   const token = getStoredToken();
   const headers = {
@@ -30,9 +63,42 @@ export async function apiFetch(path, options = {}) {
   }
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(data.detail || data.error || `Request failed (${resp.status})`);
+    throw new Error(getApiErrorMessage(data, `Request failed (${resp.status})`));
   }
   return data;
+}
+
+export async function fetchFileBlob(path) {
+  const token = getStoredToken();
+  const protectedPath = path.startsWith('/pdfs/')
+    ? `/api/legacy-business-files/${encodeURIComponent(path.split('/').pop())}`
+    : path;
+  const resp = await fetch(protectedPath, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (resp.status === 401) {
+    setStoredToken('');
+    if (!window.location.pathname.includes('/login')) window.location.href = '/login';
+    throw new Error('Authentication required.');
+  }
+  if (!resp.ok) {
+    const data = await resp.json().catch(() => ({}));
+    throw new Error(data.detail || `File request failed (${resp.status})`);
+  }
+  return resp.blob();
+}
+
+export async function openAuthenticatedFile(path) {
+  const blob = await fetchFileBlob(path);
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
 }
 
 export async function uploadAttachment(file) {

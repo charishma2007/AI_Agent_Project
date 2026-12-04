@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { FileDown, Sparkles } from 'lucide-react';
 import { apiFetch, formatDateTime, formatINR } from '../api';
+import DocLanguagePicker from '../components/DocLanguagePicker';
 import { useApp } from '../context/AppContext';
 
 export default function SuppliersPage() {
-  const { syncVersion, openAgentWithPrompt } = useApp();
+  const { syncVersion, openAgentWithPrompt, openDocumentPdf, t, tStatus } = useApp();
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('pos');
 
@@ -20,19 +21,17 @@ export default function SuppliersPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif text-2xl font-bold text-navy dark:text-ivory">Suppliers &amp; Restocking</h1>
-          <p className="text-xs text-charcoal/65 dark:text-beige/65">
-            Compare supplier pricing, prepare replenishment plans, and confirm physical stock receipts via AI.
-          </p>
+          <h1 className="font-serif text-2xl font-bold text-navy dark:text-ivory">{t('suppliers.title')}</h1>
+          <p className="text-xs text-charcoal/65 dark:text-beige/65">{t('suppliers.subtitle')}</p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {[
-            { label: 'Add Supplier with AI', prompt: 'Add a new textile supplier with contact person and phone number.' },
-            { label: 'Prepare Restock Plan', prompt: 'Prepare a restock plan for all low-stock clothing products.' },
-            { label: 'Compare Suppliers', prompt: 'Find the best supplier for purchasing 50 Blue Cotton Casual Shirts.' },
-            { label: 'Generate Purchase Order', prompt: 'Create a purchase order for 50 Blue Cotton Casual Shirts from Supplier B.' },
-            { label: 'Record Received Stock', prompt: 'Received all 50 shirts from purchase order PO-1001.' },
+            { label: t('suppliers.btnAdd'), prompt: 'Add a new textile supplier with contact person and phone number.' },
+            { label: t('suppliers.btnRestock'), prompt: 'Prepare a restock plan for all low-stock clothing products.' },
+            { label: t('suppliers.btnCompare'), prompt: 'Find the best supplier for purchasing 50 Blue Cotton Casual Shirts.' },
+            { label: t('suppliers.btnPo'), prompt: 'Create a purchase order for 50 Blue Cotton Casual Shirts from Supplier B.' },
+            { label: t('suppliers.btnReceive'), prompt: 'Received all 50 shirts from purchase order PO-1001.' },
           ].map((b) => (
             <button
               key={b.label}
@@ -46,20 +45,24 @@ export default function SuppliersPage() {
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {[
-          { key: 'pos', label: `Purchase Orders (${pos.length})` },
-          { key: 'restock', label: `Restock Requirements (${restock.items?.length || 0})` },
-          { key: 'suppliers', label: `Suppliers (${suppliers.length})` },
-        ].map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={`rounded-xl px-4 py-2 text-xs font-semibold ${tab === t.key ? 'bg-navy text-ivory dark:bg-gold dark:text-navy' : 'border border-beige dark:border-white/15'}`}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { key: 'pos', label: `${t('suppliers.tabPos')} (${pos.length})` },
+            { key: 'restock', label: `${t('suppliers.tabRestock')} (${restock.items?.length || 0})` },
+            { key: 'suppliers', label: `${t('suppliers.tabSuppliers')} (${suppliers.length})` },
+          ].map((tb) => (
+            <button
+              key={tb.key}
+              onClick={() => setTab(tb.key)}
+              className={`rounded-xl px-4 py-2 text-xs font-semibold ${tab === tb.key ? 'bg-navy text-ivory dark:bg-gold dark:text-navy' : 'border border-beige dark:border-white/15'}`}
+            >
+              {tb.label}
+            </button>
+          ))}
+        </div>
+
+        <DocLanguagePicker />
       </div>
 
       <div className="rounded-2xl border border-beige dark:border-white/10 bg-white dark:bg-[#141C2F] shadow-luxury overflow-x-auto">
@@ -67,13 +70,13 @@ export default function SuppliersPage() {
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-beige dark:border-white/10 bg-ivory/70 dark:bg-white/5 text-left">
-                <th className="px-4 py-3">PO #</th>
-                <th className="px-4 py-3">Supplier</th>
-                <th className="px-4 py-3">Items</th>
-                <th className="px-4 py-3">Total Cost</th>
-                <th className="px-4 py-3">Expected Delivery</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">PDF</th>
+                <th className="px-4 py-3">{t('suppliers.colPoNo')}</th>
+                <th className="px-4 py-3">{t('suppliers.colSupplier')}</th>
+                <th className="px-4 py-3">{t('suppliers.colItems')}</th>
+                <th className="px-4 py-3">{t('suppliers.colTotalCost')}</th>
+                <th className="px-4 py-3">{t('suppliers.colExpected')}</th>
+                <th className="px-4 py-3">{t('suppliers.colStatus')}</th>
+                <th className="px-4 py-3">{t('suppliers.colPdf')}</th>
               </tr>
             </thead>
             <tbody>
@@ -84,7 +87,7 @@ export default function SuppliersPage() {
                   <td className="px-4 py-3">
                     {po.items.map((it, idx) => (
                       <div key={idx} className="text-[11px]">
-                        {it.ordered_qty}× {it.product_name} ({it.size}) — Recv: {it.received_qty}/{it.ordered_qty}
+                        {it.ordered_qty}× {it.product_name} ({it.size}) — {t('suppliers.recv')}: {it.received_qty}/{it.ordered_qty}
                       </div>
                     ))}
                   </td>
@@ -95,15 +98,17 @@ export default function SuppliersPage() {
                       po.status === 'Received' ? 'bg-emerald-100 text-emerald-800' :
                       po.is_overdue ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'
                     }`}>
-                      {po.is_overdue ? 'Overdue' : po.status}
+                      {po.is_overdue ? t('suppliers.overdue') : tStatus(po.status)}
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    {po.pdf_url && (
-                      <a href={po.pdf_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-navy dark:text-gold hover:underline">
-                        <FileDown className="h-3.5 w-3.5" /> PDF
-                      </a>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => openDocumentPdf('purchase_order', po.po_number)}
+                      className="inline-flex items-center gap-1 font-semibold text-navy dark:text-gold hover:underline"
+                    >
+                      <FileDown className="h-3.5 w-3.5" /> {t('common.pdf')}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -115,13 +120,13 @@ export default function SuppliersPage() {
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-beige dark:border-white/10 bg-ivory/70 dark:bg-white/5 text-left">
-                <th className="px-4 py-3">Product / Variant</th>
-                <th className="px-4 py-3">Available</th>
-                <th className="px-4 py-3">Target</th>
-                <th className="px-4 py-3">Order Qty</th>
-                <th className="px-4 py-3">Best Supplier</th>
-                <th className="px-4 py-3">Unit Cost</th>
-                <th className="px-4 py-3">Est. Total</th>
+                <th className="px-4 py-3">{t('suppliers.colVariant')}</th>
+                <th className="px-4 py-3">{t('suppliers.colAvailable')}</th>
+                <th className="px-4 py-3">{t('suppliers.colTarget')}</th>
+                <th className="px-4 py-3">{t('suppliers.colOrderQty')}</th>
+                <th className="px-4 py-3">{t('suppliers.colBestSupplier')}</th>
+                <th className="px-4 py-3">{t('suppliers.colUnitCost')}</th>
+                <th className="px-4 py-3">{t('suppliers.colEstTotal')}</th>
               </tr>
             </thead>
             <tbody>
@@ -144,12 +149,12 @@ export default function SuppliersPage() {
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-beige dark:border-white/10 bg-ivory/70 dark:bg-white/5 text-left">
-                <th className="px-4 py-3">Code</th>
-                <th className="px-4 py-3">Supplier</th>
-                <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">Lead Time</th>
-                <th className="px-4 py-3">Rating</th>
-                <th className="px-4 py-3">Catalog Items</th>
+                <th className="px-4 py-3">{t('suppliers.colCode')}</th>
+                <th className="px-4 py-3">{t('suppliers.colSupplier')}</th>
+                <th className="px-4 py-3">{t('suppliers.colContact')}</th>
+                <th className="px-4 py-3">{t('suppliers.colLeadTime')}</th>
+                <th className="px-4 py-3">{t('suppliers.colRating')}</th>
+                <th className="px-4 py-3">{t('suppliers.colCatalog')}</th>
               </tr>
             </thead>
             <tbody>
@@ -158,9 +163,9 @@ export default function SuppliersPage() {
                   <td className="px-4 py-3 font-mono">{s.supplier_code}</td>
                   <td className="px-4 py-3 font-semibold">{s.name}</td>
                   <td className="px-4 py-3">{s.contact_person} • {s.phone}</td>
-                  <td className="px-4 py-3">{s.lead_time_days} days</td>
-                  <td className="px-4 py-3">★ {s.rating}</td>
-                  <td className="px-4 py-3">{s.products_supplied?.length || 0} products</td>
+                  <td className="px-4 py-3">{s.lead_time_days} {t('suppliers.days')}</td>
+                  <td className="px-4 py-3">{s.rating > 0 ? `★ ${s.rating}` : '—'}</td>
+                  <td className="px-4 py-3">{s.products_supplied?.length || 0} {t('suppliers.productsCount')}</td>
                 </tr>
               ))}
             </tbody>

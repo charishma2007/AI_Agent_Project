@@ -13,13 +13,20 @@ import ReturnsPage from './pages/ReturnsPage';
 import ReportsPage from './pages/ReportsPage';
 import ActivityPage from './pages/ActivityPage';
 import SettingsPage from './pages/SettingsPage';
+import OwnerProfilePage from './pages/OwnerProfilePage';
+import {
+  ForgotOwnerPasswordPage,
+  OwnerRegistrationPage,
+  ResetOwnerPasswordPage,
+  VerifyOwnerEmailPage,
+} from './pages/OwnerAccessPages';
 
 function OwnerRoute({ children }) {
-  const { owner, authLoading } = useApp();
+  const { owner, authLoading, t } = useApp();
   if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-ivory dark:bg-[#0D1321]">
-        <div className="font-serif text-lg text-navy dark:text-gold animate-pulse">Loading RK Fashion World...</div>
+        <div className="font-serif text-lg text-navy dark:text-gold animate-pulse">{t('brand.loading')}</div>
       </div>
     );
   }
@@ -35,6 +42,10 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<OwnerRegistrationPage />} />
+          <Route path="/verify-email" element={<VerifyOwnerEmailPage />} />
+          <Route path="/forgot-password" element={<ForgotOwnerPasswordPage />} />
+          <Route path="/reset-password" element={<ResetOwnerPasswordPage />} />
           <Route path="/" element={<OwnerRoute><CommandCenterPage /></OwnerRoute>} />
           <Route path="/inventory" element={<OwnerRoute><InventoryPage /></OwnerRoute>} />
           <Route path="/products" element={<OwnerRoute><ProductsPage /></OwnerRoute>} />
@@ -45,6 +56,7 @@ export default function App() {
           <Route path="/reports" element={<OwnerRoute><ReportsPage /></OwnerRoute>} />
           <Route path="/activity" element={<OwnerRoute><ActivityPage /></OwnerRoute>} />
           <Route path="/settings" element={<OwnerRoute><SettingsPage /></OwnerRoute>} />
+          <Route path="/profile" element={<OwnerRoute><OwnerProfilePage /></OwnerRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

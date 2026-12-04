@@ -1,0 +1,20 @@
+Product photo source and license record
+
+All JPEGs in this folder are local representative product imagery sourced from Pexels.
+Pexels license: https://www.pexels.com/license/
+The photos are illustrative catalog imagery and do not imply endorsement by any pictured person.
+
+Verified photo page IDs for the latest selections:
+casual-shirt.jpg      https://www.pexels.com/photo/a-man-in-a-button-down-shirt-14777247/
+formal-shirt.jpg      https://www.pexels.com/photo/man-in-white-long-sleeve-shirt-holding-suit-jacket-7905889/
+polo-shirt.jpg        https://www.pexels.com/photo/a-bearded-man-in-blue-polo-shirt-standing-near-the-brown-wall-while-looking-at-the-camera-6840337/
+denim-jacket.jpg      https://www.pexels.com/photo/stylish-man-posing-in-dark-denim-outfit-36607477/
+t-shirt.jpg           https://www.pexels.com/photo/top-view-of-t-shirts-20458071/
+palazzo-pants.jpg     https://www.pexels.com/photo/model-in-a-black-lace-crop-top-and-palazzo-pants-catching-a-taxi-near-the-bridge-18978267/
+leather-loafers.jpg   https://www.pexels.com/photo/black-leather-shoes-10259873/
+canvas-sneakers.jpg   https://www.pexels.com/photo/pair-of-shoes-leaning-on-a-wall-7916058/
+
+The other existing Pexels JPEGs were retained from the initial photo sourcing pass.
+Their embedded creator metadata is preserved where supplied by Pexels; the original
+photo-page IDs were not retained during that download. All files remain local and
+the application does not depend on remote image URLs.

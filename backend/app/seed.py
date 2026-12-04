@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.auth import hash_password
 from app.config import get_settings
-from app.image_assets import create_garment_svg
+from app.database import assign_unowned_tenant_records, tenant_scope
+from app.demo_samples import DEMO_IMAGE_FILES, seed_additional_demo_data
 from app.models import (
     AITaskHistory,
     BusinessOwner,
@@ -169,26 +170,37 @@ DEMO_PRODUCTS = [
 
 
 def seed_database(db: Session) -> None:
-    """Seed business owner, settings, categories, collections, products, and realistic business records."""
+    """Seed the original owner while keeping existing data assigned to that owner."""
     settings = get_settings()
-
-    # 1. Business Owner
-    owner = db.query(BusinessOwner).filter(BusinessOwner.role == "owner").first()
+    owner = db.query(BusinessOwner).filter(BusinessOwner.role == "owner").order_by(BusinessOwner.id).first()
     if not owner:
         owner = BusinessOwner(
             username=settings.demo_owner_username,
             email=settings.demo_owner_email,
             full_name="Rajeshwari & Karthik (RK Fashion World)",
+            business_name="RK Fashion World",
             password_hash=hash_password(settings.demo_owner_password),
             role="owner",
+            is_email_verified=True,
         )
         db.add(owner)
+    db.flush()
+    owner.owner_code = owner.owner_code or f"OWN-{owner.id:08d}"
+    owner.business_id = owner.business_id or f"BIZ-{owner.id:08d}"
+    db.flush()
 
+    with tenant_scope(owner.id):
+        assign_unowned_tenant_records(db, owner.id)
+        _seed_owner_business_data(db, settings, owner)
+
+
+def _seed_owner_business_data(db: Session, settings, owner: BusinessOwner) -> None:
+    """Create the legacy demo dataset only for its original business owner."""
     # 2. Business Settings
     biz_settings = db.query(BusinessSettings).first()
     if not biz_settings:
         biz_settings = BusinessSettings(
-            business_name="RK Fashion World",
+            business_name=owner.business_name,
             tagline="You Command. AI Executes.",
             mode="retail",
             currency="INR",
@@ -212,8 +224,9 @@ def seed_database(db: Session) -> None:
 
     db.flush()
 
-    # Skip heavy catalog seeding if products already exist
+    # Preserve an existing catalog while adding only missing demo records.
     if db.query(Product).count() > 0:
+        seed_additional_demo_data(db, settings, _now())
         db.commit()
         return
 
@@ -238,7 +251,7 @@ def seed_database(db: Session) -> None:
     product_lookup = {}
 
     # 5. Products, Images, Variants, Initial Inventory Transactions
-    for prefix, name, cat_slug, col_name, retail, wholesale, cost, moq, garment_type, hex_color, variants in DEMO_PRODUCTS:
+    for prefix, name, cat_slug, col_name, retail, wholesale, cost, moq, _garment_type, _hex_color, variants in DEMO_PRODUCTS:
         product = Product(
             sku_prefix=prefix,
             name=name,
@@ -256,8 +269,11 @@ def seed_database(db: Session) -> None:
         db.flush()
         product_lookup[prefix] = product
 
-        svg_path = settings.uploads_dir / "products" / f"{prefix.lower()}.svg"
-        img_url = create_garment_svg(svg_path, garment_type, hex_color, name, col_name)
+        image_filename = DEMO_IMAGE_FILES[prefix]
+        image_path = settings.uploads_dir / "products" / image_filename
+        if not image_path.is_file():
+            raise FileNotFoundError(f"Demo product photo is missing: {image_path}")
+        img_url = f"/uploads/products/{image_filename}"
         db.add(ProductImage(product_id=product.id, image_url=img_url, is_primary=True))
 
         for size, color, qty, low_t, target_q, days_sold in variants:
@@ -686,12 +702,14 @@ def seed_database(db: Session) -> None:
     ])
 
     # 13. Initial Demo AI Task History Entry
+    seed_additional_demo_data(db, settings, now)
+
     db.add(AITaskHistory(
         task_code="TSK-1000",
         instruction="Initialize RK Fashion World demonstration workspace and verify baseline records",
         category="MONITORING",
         tools_executed_json='["get_business_alerts", "get_sales_summary"]',
-        affected_records_json='["25 Demo Products", "4 Demo Orders", "3 Demo Suppliers"]',
+        affected_records_json='["25 Demo Products", "7 Demo Orders", "6 Demo Suppliers"]',
         approval_status="NOT_REQUIRED",
         execution_status="Completed",
         result_summary="Loaded demonstration inventory, retail & wholesale customers, supplier catalogs, and active operational alerts.",

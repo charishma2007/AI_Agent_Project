@@ -2,13 +2,16 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth import get_current_owner
+from app.config import get_settings
 from app.database import get_db
 from app.models import (
     AITaskHistory,
@@ -51,6 +54,50 @@ router = APIRouter(prefix="/api", tags=["Business Modules"])
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _private_file_url(url: Optional[str], owner_id: int) -> Optional[str]:
+    if not url:
+        return url
+    if url.startswith("/pdfs/"):
+        filename = Path(url).name
+        return f"/api/business-files/{owner_id}/{filename}"
+    return url
+
+
+@router.get("/business-files/{owner_id}/{filename}")
+def get_business_file(
+    owner_id: int,
+    filename: str,
+    db: Session = Depends(get_db),
+    owner: BusinessOwner = Depends(get_current_owner),
+):
+    if owner_id != owner.id or Path(filename).name != filename:
+        raise HTTPException(status_code=404, detail="Business file not found.")
+    settings = get_settings()
+    path = settings.pdfs_dir / str(owner.id) / filename
+    if not path.is_file():
+        first_owner_id = db.query(BusinessOwner.id).order_by(BusinessOwner.id).first()
+        if first_owner_id and first_owner_id[0] == owner.id:
+            path = settings.pdfs_dir / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Business file not found.")
+    return FileResponse(path)
+
+
+@router.get("/legacy-business-files/{filename}")
+def get_legacy_business_file(
+    filename: str,
+    db: Session = Depends(get_db),
+    owner: BusinessOwner = Depends(get_current_owner),
+):
+    first_owner = db.query(BusinessOwner.id).order_by(BusinessOwner.id).first()
+    if not first_owner or owner.id != first_owner[0] or Path(filename).name != filename:
+        raise HTTPException(status_code=404, detail="Business file not found.")
+    path = get_settings().pdfs_dir / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Business file not found.")
+    return FileResponse(path)
 
 
 @router.get("/dashboard/overview")
@@ -233,7 +280,7 @@ def billing_module(db: Session = Depends(get_db), _owner: BusinessOwner = Depend
                 "total_amount": q.total_amount,
                 "has_stock_warning": q.has_stock_warning,
                 "stock_warning_notes": q.stock_warning_notes,
-                "pdf_url": q.pdf_path,
+                "pdf_url": _private_file_url(q.pdf_path, _owner.id),
                 "created_at": q.created_at.isoformat(),
                 "items": [
                     {
@@ -258,7 +305,7 @@ def billing_module(db: Session = Depends(get_db), _owner: BusinessOwner = Depend
                 "total_amount": inv.total_amount,
                 "paid_amount": inv.paid_amount,
                 "balance_due": inv.balance_due,
-                "pdf_url": inv.pdf_path,
+                "pdf_url": _private_file_url(inv.pdf_path, _owner.id),
                 "issued_at": inv.issued_at.isoformat(),
             }
             for inv in invoices
@@ -304,7 +351,7 @@ def suppliers_module(db: Session = Depends(get_db), _owner: BusinessOwner = Depe
                 "total_amount": po.total_amount,
                 "expected_delivery_date": po.expected_delivery_date.isoformat() if po.expected_delivery_date else None,
                 "is_overdue": bool(po.expected_delivery_date and po.expected_delivery_date < now and po.status != "Received"),
-                "pdf_url": po.pdf_path,
+                "pdf_url": _private_file_url(po.pdf_path, _owner.id),
                 "created_at": po.created_at.isoformat(),
                 "items": [
                     {
@@ -361,7 +408,7 @@ def returns_module(db: Session = Depends(get_db), _owner: BusinessOwner = Depend
                 "refund_amount": r.refund_amount,
                 "refund_status": r.refund_status,
                 "status": r.status,
-                "pdf_url": r.receipt_pdf_path,
+                "pdf_url": _private_file_url(r.receipt_pdf_path, _owner.id),
                 "created_at": r.created_at.isoformat(),
             }
             for r in returns
@@ -382,7 +429,7 @@ def returns_module(db: Session = Depends(get_db), _owner: BusinessOwner = Depend
                 "refund_amount": max(0.0, -e.price_difference),
                 "refund_status": "Credit / Adjusted" if e.price_difference != 0 else "Even Exchange",
                 "status": e.status,
-                "pdf_url": e.receipt_pdf_path,
+                "pdf_url": _private_file_url(e.receipt_pdf_path, _owner.id),
                 "created_at": e.created_at.isoformat(),
             }
             for e in exchanges
@@ -412,8 +459,8 @@ def reports_module(db: Session = Depends(get_db), _owner: BusinessOwner = Depend
                 "report_type": r.report_type,
                 "title": r.title,
                 "summary": json.loads(r.summary_json),
-                "pdf_url": r.pdf_path,
-                "csv_url": r.csv_path,
+                "pdf_url": _private_file_url(r.pdf_path, _owner.id),
+                "csv_url": _private_file_url(r.csv_path, _owner.id),
                 "generated_by": r.generated_by,
                 "created_at": r.created_at.isoformat(),
             }
@@ -440,10 +487,108 @@ def trigger_monitoring_now(db: Session = Depends(get_db), _owner: BusinessOwner 
 
 
 @router.post("/reports/generate-daily")
-def trigger_daily_report_now(db: Session = Depends(get_db), _owner: BusinessOwner = Depends(get_current_owner)):
-    res = generate_business_report(db, report_type="DAILY", generated_by="OWNER_COMMAND")
+def trigger_daily_report_now(
+    lang: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _owner: BusinessOwner = Depends(get_current_owner),
+):
+    res = generate_business_report(db, report_type="DAILY", generated_by="OWNER_COMMAND", lang=lang)
     db.commit()
     return res
+
+
+@router.post("/documents/{doc_type}/{doc_number}/render")
+def render_multilingual_document_pdf(
+    doc_type: str,
+    doc_number: str,
+    lang: str = "en",
+    db: Session = Depends(get_db),
+    _owner: BusinessOwner = Depends(get_current_owner),
+):
+    """Render an invoice, payment receipt, quotation, purchase order, return/exchange receipt, or report PDF in en, te, or hi."""
+    from app.pdf_service import (
+        generate_business_report_pdf,
+        generate_exchange_receipt_pdf,
+        generate_invoice_pdf,
+        generate_payment_receipt_pdf,
+        generate_purchase_order_pdf,
+        generate_quotation_pdf,
+        generate_return_receipt_pdf,
+    )
+
+    norm_lang = lang if lang in ("en", "te", "hi") else "en"
+    dtype = doc_type.lower().strip()
+    num = doc_number.upper().strip()
+
+    if dtype == "invoice":
+        inv = db.query(Invoice).options(joinedload(Invoice.order).joinedload(Order.items), joinedload(Invoice.customer)).filter(Invoice.invoice_number == num).first()
+        if not inv:
+            raise HTTPException(status_code=404, detail=f"Invoice {num} not found.")
+        return {"pdf_url": generate_invoice_pdf(inv, lang=norm_lang), "lang": norm_lang}
+
+    if dtype == "quotation":
+        qt = db.query(Quotation).options(joinedload(Quotation.items), joinedload(Quotation.customer)).filter(Quotation.quotation_number == num).first()
+        if not qt:
+            raise HTTPException(status_code=404, detail=f"Quotation {num} not found.")
+        return {"pdf_url": generate_quotation_pdf(qt, lang=norm_lang), "lang": norm_lang}
+
+    if dtype == "payment":
+        pay = db.query(Payment).options(joinedload(Payment.order), joinedload(Payment.customer)).filter(Payment.payment_number == num).first()
+        if not pay:
+            raise HTTPException(status_code=404, detail=f"Payment {num} not found.")
+        return {"pdf_url": generate_payment_receipt_pdf(pay, lang=norm_lang), "lang": norm_lang}
+
+    if dtype == "purchase_order":
+        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items), joinedload(PurchaseOrder.supplier)).filter(PurchaseOrder.po_number == num).first()
+        if not po:
+            raise HTTPException(status_code=404, detail=f"Purchase order {num} not found.")
+        return {"pdf_url": generate_purchase_order_pdf(po, lang=norm_lang), "lang": norm_lang}
+
+    if dtype == "return":
+        ret = db.query(ReturnRecord).options(joinedload(ReturnRecord.order), joinedload(ReturnRecord.customer), joinedload(ReturnRecord.variant).joinedload(ProductVariant.product)).filter(ReturnRecord.return_number == num).first()
+        if not ret:
+            raise HTTPException(status_code=404, detail=f"Return receipt {num} not found.")
+        return {"pdf_url": generate_return_receipt_pdf(ret, lang=norm_lang), "lang": norm_lang}
+
+    if dtype == "exchange":
+        exc = db.query(ExchangeRecord).options(
+            joinedload(ExchangeRecord.order),
+            joinedload(ExchangeRecord.customer),
+            joinedload(ExchangeRecord.original_variant).joinedload(ProductVariant.product),
+            joinedload(ExchangeRecord.replacement_variant).joinedload(ProductVariant.product),
+        ).filter(ExchangeRecord.exchange_number == num).first()
+        if not exc:
+            raise HTTPException(status_code=404, detail=f"Exchange receipt {num} not found.")
+        return {"pdf_url": generate_exchange_receipt_pdf(exc, lang=norm_lang), "lang": norm_lang}
+
+    if dtype == "report":
+        rep = db.query(BusinessReport).filter(BusinessReport.report_number == num).first()
+        if not rep:
+            raise HTTPException(status_code=404, detail=f"Report {num} not found.")
+        summary = json.loads(rep.summary_json)
+        pdf_data = {
+            "generated_at": rep.created_at.strftime("%d %b %Y, %I:%M %p"),
+            "generated_by": rep.generated_by,
+            "metrics": {
+                "total_products": summary.get("total_products", 0),
+                "total_available_stock": summary.get("total_available_stock", 0),
+                "period_sales": summary.get("period_sales", 0),
+                "period_orders": summary.get("period_orders_count", 0),
+                "retail_sales": summary.get("retail_sales", 0),
+                "wholesale_sales": summary.get("wholesale_sales", 0),
+                "estimated_profit": summary.get("estimated_profit", 0),
+                "recorded_payments": summary.get("recorded_payments", 0),
+                "outstanding_payments": summary.get("outstanding_payments", 0),
+                "low_stock_variants": summary.get("low_stock_count", 0),
+                "out_of_stock_variants": summary.get("out_of_stock_count", 0),
+                "pending_purchase_orders": summary.get("pending_purchase_orders_count", 0),
+                "unsold_variants_count": summary.get("unsold_count", 0),
+            },
+            "recommendations": [r.get("title", "") for r in summary.get("recommendations", []) if isinstance(r, dict)],
+        }
+        return {"pdf_url": generate_business_report_pdf(rep.report_number, rep.title, pdf_data, lang=norm_lang), "lang": norm_lang}
+
+    raise HTTPException(status_code=400, detail=f"Unsupported document type: {doc_type}")
 
 
 @router.get("/activity")
@@ -553,7 +698,7 @@ def update_ui_preferences(
         s.mode = body.mode
     if body.theme in {"light", "dark"}:
         s.theme = body.theme
-    if body.language in {"en", "te", "tenglish"}:
+    if body.language in {"en", "te", "hi", "tenglish"}:
         s.language = body.language
     if body.notifications_enabled is not None:
         s.notifications_enabled = body.notifications_enabled

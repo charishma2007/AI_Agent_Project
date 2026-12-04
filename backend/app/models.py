@@ -12,7 +12,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import declared_attr, relationship
 
 from app.database import Base
 
@@ -28,12 +28,48 @@ class BusinessOwner(Base):
     username = Column(String(80), unique=True, nullable=False, index=True)
     email = Column(String(160), unique=True, nullable=False, index=True)
     full_name = Column(String(160), nullable=False)
+    phone_number = Column(String(40), nullable=True)
+    business_name = Column(String(160), nullable=False, default="RK Fashion World")
+    owner_code = Column(String(40), unique=True, nullable=True)
+    business_id = Column(String(40), unique=True, nullable=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(String(32), nullable=False, default="owner")
+    is_email_verified = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
 
-class BusinessSettings(Base):
+class OwnerSession(Base):
+    __tablename__ = "owner_sessions"
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, ForeignKey("business_owners.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_id = Column(String(80), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class OwnerAuthToken(Base):
+    __tablename__ = "owner_auth_tokens"
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, ForeignKey("business_owners.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    purpose = Column(String(30), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class TenantScoped:
+    __tenant_scoped__ = True
+
+    @declared_attr
+    def owner_id(cls):
+        return Column(Integer, ForeignKey("business_owners.id", ondelete="CASCADE"), nullable=False, index=True)
+
+
+class BusinessSettings(TenantScoped, Base):
     __tablename__ = "business_settings"
 
     id = Column(Integer, primary_key=True)
@@ -60,23 +96,30 @@ class BusinessSettings(Base):
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
 
-class Category(Base):
+class Category(TenantScoped, Base):
     __tablename__ = "categories"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "name", name="uq_category_owner_name"),
+        UniqueConstraint("owner_id", "slug", name="uq_category_owner_slug"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(100), unique=True, nullable=False)
-    slug = Column(String(100), unique=True, nullable=False)
+    name = Column(String(100), nullable=False)
+    slug = Column(String(100), nullable=False)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
     products = relationship("Product", back_populates="category")
 
 
-class Collection(Base):
+class Collection(TenantScoped, Base):
     __tablename__ = "collections"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "name", name="uq_collection_owner_name"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(120), unique=True, nullable=False)
+    name = Column(String(120), nullable=False)
     season = Column(String(80), nullable=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
@@ -85,7 +128,7 @@ class Collection(Base):
     products = relationship("Product", back_populates="collection")
 
 
-class Product(Base):
+class Product(TenantScoped, Base):
     __tablename__ = "products"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -110,7 +153,7 @@ class Product(Base):
     supplier_products = relationship("SupplierProduct", back_populates="product", cascade="all, delete-orphan")
 
 
-class ProductImage(Base):
+class ProductImage(TenantScoped, Base):
     __tablename__ = "product_images"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -122,7 +165,7 @@ class ProductImage(Base):
     product = relationship("Product", back_populates="images")
 
 
-class ProductVariant(Base):
+class ProductVariant(TenantScoped, Base):
     __tablename__ = "product_variants"
     __table_args__ = (
         UniqueConstraint("product_id", "size", "color", name="uq_product_size_color"),
@@ -145,7 +188,7 @@ class ProductVariant(Base):
     transactions = relationship("InventoryTransaction", back_populates="variant", cascade="all, delete-orphan")
 
 
-class InventoryTransaction(Base):
+class InventoryTransaction(TenantScoped, Base):
     __tablename__ = "inventory_transactions"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -162,7 +205,7 @@ class InventoryTransaction(Base):
     variant = relationship("ProductVariant", back_populates="transactions")
 
 
-class Customer(Base):
+class Customer(TenantScoped, Base):
     __tablename__ = "customers"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -182,7 +225,7 @@ class Customer(Base):
     payments = relationship("Payment", back_populates="customer")
 
 
-class Order(Base):
+class Order(TenantScoped, Base):
     __tablename__ = "orders"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -209,7 +252,7 @@ class Order(Base):
     payments = relationship("Payment", back_populates="order")
 
 
-class OrderItem(Base):
+class OrderItem(TenantScoped, Base):
     __tablename__ = "order_items"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -228,7 +271,7 @@ class OrderItem(Base):
     variant = relationship("ProductVariant")
 
 
-class Quotation(Base):
+class Quotation(TenantScoped, Base):
     __tablename__ = "quotations"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -253,7 +296,7 @@ class Quotation(Base):
     items = relationship("QuotationItem", back_populates="quotation", cascade="all, delete-orphan")
 
 
-class QuotationItem(Base):
+class QuotationItem(TenantScoped, Base):
     __tablename__ = "quotation_items"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -272,7 +315,7 @@ class QuotationItem(Base):
     variant = relationship("ProductVariant")
 
 
-class Invoice(Base):
+class Invoice(TenantScoped, Base):
     __tablename__ = "invoices"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -283,13 +326,20 @@ class Invoice(Base):
     paid_amount = Column(Float, nullable=False, default=0.0)
     balance_due = Column(Float, nullable=False)
     pdf_path = Column(String(400), nullable=True)
+    whatsapp_status = Column(
+        String(30), nullable=False, default="Not Sent", server_default="Not Sent"
+    )
+    whatsapp_message_id = Column(String(120), nullable=True)
+    whatsapp_sent_to = Column(String(40), nullable=True)
+    whatsapp_sent_at = Column(DateTime, nullable=True)
+    whatsapp_error = Column(Text, nullable=True)
     issued_at = Column(DateTime, default=utcnow, nullable=False)
 
     order = relationship("Order", back_populates="invoice")
     customer = relationship("Customer")
 
 
-class Payment(Base):
+class Payment(TenantScoped, Base):
     __tablename__ = "payments"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -305,7 +355,7 @@ class Payment(Base):
     customer = relationship("Customer", back_populates="payments")
 
 
-class Supplier(Base):
+class Supplier(TenantScoped, Base):
     __tablename__ = "suppliers"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -325,7 +375,7 @@ class Supplier(Base):
     purchase_orders = relationship("PurchaseOrder", back_populates="supplier")
 
 
-class SupplierProduct(Base):
+class SupplierProduct(TenantScoped, Base):
     __tablename__ = "supplier_products"
     __table_args__ = (
         UniqueConstraint("supplier_id", "product_id", name="uq_supplier_product"),
@@ -342,7 +392,7 @@ class SupplierProduct(Base):
     product = relationship("Product", back_populates="supplier_products")
 
 
-class PurchaseOrder(Base):
+class PurchaseOrder(TenantScoped, Base):
     __tablename__ = "purchase_orders"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -362,7 +412,7 @@ class PurchaseOrder(Base):
     receipts = relationship("StockReceipt", back_populates="purchase_order")
 
 
-class PurchaseOrderItem(Base):
+class PurchaseOrderItem(TenantScoped, Base):
     __tablename__ = "purchase_order_items"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -381,7 +431,7 @@ class PurchaseOrderItem(Base):
     variant = relationship("ProductVariant")
 
 
-class StockReceipt(Base):
+class StockReceipt(TenantScoped, Base):
     __tablename__ = "stock_receipts"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -394,7 +444,7 @@ class StockReceipt(Base):
     items = relationship("StockReceiptItem", back_populates="receipt", cascade="all, delete-orphan")
 
 
-class StockReceiptItem(Base):
+class StockReceiptItem(TenantScoped, Base):
     __tablename__ = "stock_receipt_items"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -407,7 +457,7 @@ class StockReceiptItem(Base):
     receipt = relationship("StockReceipt", back_populates="items")
 
 
-class ReturnRecord(Base):
+class ReturnRecord(TenantScoped, Base):
     __tablename__ = "returns"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -430,7 +480,7 @@ class ReturnRecord(Base):
     variant = relationship("ProductVariant")
 
 
-class ExchangeRecord(Base):
+class ExchangeRecord(TenantScoped, Base):
     __tablename__ = "exchanges"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -454,7 +504,7 @@ class ExchangeRecord(Base):
     replacement_variant = relationship("ProductVariant", foreign_keys=[replacement_variant_id])
 
 
-class Notification(Base):
+class Notification(TenantScoped, Base):
     __tablename__ = "notifications"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -471,7 +521,7 @@ class Notification(Base):
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
 
-class AIConversation(Base):
+class AIConversation(TenantScoped, Base):
     __tablename__ = "ai_conversations"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -483,7 +533,7 @@ class AIConversation(Base):
     messages = relationship("AIMessage", back_populates="conversation", cascade="all, delete-orphan")
 
 
-class AIMessage(Base):
+class AIMessage(TenantScoped, Base):
     __tablename__ = "ai_messages"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -499,7 +549,7 @@ class AIMessage(Base):
     conversation = relationship("AIConversation", back_populates="messages")
 
 
-class PendingAction(Base):
+class PendingAction(TenantScoped, Base):
     __tablename__ = "pending_actions"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -518,7 +568,7 @@ class PendingAction(Base):
     resolved_at = Column(DateTime, nullable=True)
 
 
-class AITaskHistory(Base):
+class AITaskHistory(TenantScoped, Base):
     __tablename__ = "ai_task_history"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -539,7 +589,7 @@ class AITaskHistory(Base):
     completed_at = Column(DateTime, nullable=True)
 
 
-class ScheduledTask(Base):
+class ScheduledTask(TenantScoped, Base):
     __tablename__ = "scheduled_tasks"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -553,7 +603,7 @@ class ScheduledTask(Base):
     is_enabled = Column(Boolean, default=True, nullable=False)
 
 
-class BusinessReport(Base):
+class BusinessReport(TenantScoped, Base):
     __tablename__ = "business_reports"
 
     id = Column(Integer, primary_key=True, index=True)

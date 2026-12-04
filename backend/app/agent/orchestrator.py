@@ -93,7 +93,10 @@ def _build_system_prompt(
 
     parts = [
         'You are the Central AI Business Agent for RK Fashion World ("You Command. AI Executes."), serving the Business Owner only.',
-        f"Mode: {mode.upper()} | Currency: INR (₹) | Lang: {lang} (reply in English, Telugu, or Tenglish matching owner).",
+        f"Mode: {mode.upper()} | Currency: INR (₹) | UI Language: {lang}.",
+        "Multilingual Rule: Understand English, Telugu (తెలుగు), Hindi (हिंदी), mixed Telugu-English (Tenglish), and mixed Hindi-English (Hinglish). "
+        "Reply in the SAME language/style as the owner's current message (Telugu->Telugu, Hindi->Hindi, English->English, Tenglish->Tenglish/Telugu, Hinglish->Hinglish/Hindi), unless the owner asks for a specific language. "
+        "Keep product names, SKUs, customer/supplier names, order IDs, and ₹ amounts exact—never translate identifiers.",
     ]
 
     if "billing" in selected_groups or "order" in selected_groups or "settings" in selected_groups:
@@ -121,12 +124,20 @@ def _build_system_prompt(
         )
 
     parts.append(
+        "Scope: Only help with RK Fashion World business operations and data, including products/catalog, inventory, customers/orders, "
+        "billing/payments, suppliers/purchase orders, returns/exchanges, reports/alerts/recommendations, and business settings. "
+        "For anything outside this scope—including general knowledge, entertainment, public figures/actors, politics, or unrelated tasks—"
+        "do not answer the question or use tools to investigate it. Briefly explain that you can help only with RK Fashion World operations "
+        "and invite the owner to ask an in-scope question.\n"
         "Rules:\n"
         "1. Use tools to read real DB records; never invent SKUs, stock, prices, or IDs. No manual forms exist.\n"
         "2. Omit or pass null for unspecified optional filters; if size/color/qty omitted on stock lookups, show all matching variants.\n"
         "3. Never guess price, cost, sizes, or stock from images; ask only for missing essential info before calling prepare_*.\n"
         "4. All DB-changing actions must go through prepare_* (one confirmation card). On natural-language confirmation ('Yes, proceed', 'Confirm'), call confirm_pending_action.\n"
-        "5. On INSUFFICIENT_STOCK, report requested vs available vs shortage and offer alternatives. Keep replies concise."
+        "5. On INSUFFICIENT_STOCK, report requested vs available vs shortage and offer alternatives. Keep replies concise.\n"
+        "6. Present multi-record results as concise headings, bullets, or Markdown tables; the owner interface renders these as structured views.\n"
+        "7. Never output raw JSON, internal tool payloads, or code fences as a business answer. Summarize only the real records returned by tools.\n"
+        "8. Include clear prices, quantities, and status wording when relevant. For products, identify the name/SKU and distinguish retail from wholesale pricing."
     )
     return "\n".join(parts)
 
@@ -173,6 +184,18 @@ def _extract_structured_cards(tool_results: List[Dict[str, Any]]) -> Dict[str, A
     documents: List[Dict[str, Any]] = []
     tables: List[Dict[str, Any]] = []
     verifications: List[Dict[str, Any]] = []
+    product_cards: Dict[str, Dict[str, Any]] = {}
+    summary_cards: Dict[str, Dict[str, Any]] = {}
+    alert_cards: Dict[str, Dict[str, Any]] = {}
+    recommendation_cards: Dict[str, Dict[str, Any]] = {}
+
+    def add_table(title: str, rows: Any, limit: int = 12) -> None:
+        if isinstance(rows, list) and rows and all(isinstance(row, dict) for row in rows):
+            tables.append({"title": title, "rows": rows[:limit], "total_rows": len(rows)})
+
+    def add_summary(label: str, value: Any, value_format: str = "number") -> None:
+        if value is not None:
+            summary_cards[label] = {"label": label, "value": value, "format": value_format}
 
     for tr in tool_results:
         name = tr["tool"]
@@ -196,16 +219,125 @@ def _extract_structured_cards(tool_results: List[Dict[str, Any]]) -> Dict[str, A
                 documents.append({"label": f"Report {res.get('report_number', '')} PDF", "url": res["pdf_url"], "type": "pdf"})
             if res.get("csv_url"):
                 documents.append({"label": f"Report {res.get('report_number', '')} CSV", "url": res["csv_url"], "type": "csv"})
+        if name == "search_products":
+            products = res.get("products") or []
+            for product in products:
+                if not isinstance(product, dict) or not product.get("sku_prefix"):
+                    continue
+                variants = product.get("variants") or []
+                product_cards[product["sku_prefix"]] = {
+                    "name": product.get("name"),
+                    "sku_prefix": product["sku_prefix"],
+                    "category": product.get("category"),
+                    "collection": product.get("collection"),
+                    "description": (product.get("description") or "")[:160],
+                    "image_url": product.get("image_url"),
+                    "retail_price": product.get("retail_price"),
+                    "wholesale_price": product.get("wholesale_price"),
+                    "total_stock": product.get("total_stock"),
+                    "variant_count": len(variants),
+                    "variants": [
+                        {
+                            "sku": variant.get("sku"),
+                            "size": variant.get("size"),
+                            "color": variant.get("color"),
+                            "stock_qty": variant.get("stock_qty"),
+                        }
+                        for variant in variants[:5]
+                    ],
+                }
+            add_summary("Products found", res.get("count", len(products)))
+        if name in {"search_inventory", "get_low_stock"}:
+            rows = res.get("items") or []
+            title = "Inventory by variant" if name == "search_inventory" else "Low-stock variants"
+            add_table(title, rows)
+            if name == "search_inventory":
+                add_summary("Variants found", res.get("count", len(rows)))
+                add_summary("Available units", sum(row.get("stock_qty", 0) for row in rows if isinstance(row, dict)))
+            else:
+                add_summary("Low-stock variants", res.get("count", len(rows)))
+        if name == "check_stock":
+            add_summary("Available units", res.get("total_available_qty"))
+            add_summary("Requested units", res.get("requested_qty"))
+            sufficient = res.get("sufficient", res.get("combined_sufficient", res.get("any_variant_sufficient")))
+            if sufficient is not None:
+                add_summary("Stock check", "Sufficient" if sufficient else "Shortage", "status")
+            add_table("Stock by variant", res.get("matches"))
+        if name == "calculate_order_price":
+            add_summary("Quoted total", res.get("final_amount"), "currency")
+            add_summary("Estimated cost", res.get("estimated_cost"), "currency")
+            add_summary("Estimated profit", res.get("estimated_profit"), "currency")
+            if res.get("profit_margin_percent") is not None:
+                add_summary("Profit margin", f"{res['profit_margin_percent']}%", "text")
+            add_table("Order price breakdown", res.get("items"))
+        if name == "calculate_profit_margin":
+            add_summary("Selling price", res.get("effective_unit_price"), "currency")
+            add_summary("Purchase cost", res.get("purchase_cost"), "currency")
+            add_summary("Profit per unit", res.get("profit_per_unit"), "currency")
+            if res.get("margin_percent") is not None:
+                add_summary("Profit margin", f"{res['margin_percent']}%", "text")
+        if name == "get_sales_summary":
+            period = str(res.get("period", "today")).lower()
+            period_label = {"today": "Today's", "weekly": "Weekly", "monthly": "Monthly"}.get(period, period.title())
+            add_summary(f"{period_label} sales", res.get("period_sales"), "currency")
+            add_summary("Orders", res.get("period_orders_count"))
+            add_summary("Estimated profit", res.get("estimated_profit"), "currency")
+            add_summary("Outstanding payments", res.get("outstanding_payments"), "currency")
+            add_summary("Available units", res.get("total_available_stock"))
+            add_summary("Low-stock variants", res.get("low_stock_count"))
+            add_table("Best-selling products", res.get("best_sellers"), limit=5)
+        if name == "generate_business_report" and isinstance(res.get("summary"), dict):
+            report_summary = res["summary"]
+            add_summary("Report sales", report_summary.get("period_sales"), "currency")
+            add_summary("Orders", report_summary.get("period_orders_count"))
+            add_summary("Estimated profit", report_summary.get("estimated_profit"), "currency")
+            add_summary("Outstanding payments", report_summary.get("outstanding_payments"), "currency")
+            add_table("Best-selling products", report_summary.get("best_sellers"), limit=5)
+        if name in {"get_unsold_stock", "analyze_unsold_inventory"}:
+            unsold_rows = res.get("items") or []
+            add_summary("Unsold variants", res.get("count"))
+            add_table("Unsold inventory", unsold_rows)
+        if name == "get_business_alerts":
+            for alert in res.get("alerts") or []:
+                if isinstance(alert, dict):
+                    key = str(alert.get("alert_key") or alert.get("title") or len(alert_cards))
+                    alert_cards[key] = alert
+        if name == "generate_recommendations":
+            for recommendation in res.get("recommendations") or []:
+                if isinstance(recommendation, dict):
+                    key = str(recommendation.get("title") or len(recommendation_cards))
+                    recommendation_cards[key] = recommendation
         if name == "compare_suppliers" and res.get("offers"):
-            tables.append({"title": f"Supplier Comparison — {res.get('product_name', '')}", "rows": res["offers"]})
+            add_table(f"Supplier Comparison - {res.get('product_name', '')}", res["offers"])
         if name == "prepare_restock_plan" and res.get("items"):
-            tables.append({"title": "Recommended Restock Plan", "rows": res["items"][:12]})
+            add_table("Recommended Restock Plan", res["items"])
+
+        list_keys = {
+            "find_customer": ("customers", "Customer records"),
+            "find_supplier": ("suppliers", "Supplier records"),
+            "get_pending_orders": ("orders", "Pending orders"),
+            "get_pending_payments": ("payments", "Outstanding payments"),
+            "get_pending_purchase_orders": ("purchase_orders", "Pending purchase orders"),
+            "generate_restock_report": ("items", "Restock recommendations"),
+        }
+        if name in list_keys:
+            result_key, title = list_keys[name]
+            add_table(title, res.get(result_key))
 
     return {
         "pending_actions": pending_actions,
         "documents": documents,
         "tables": tables,
         "verifications": verifications,
+        "product_cards": list(product_cards.values())[:6],
+        "product_count": max(
+            (tr["result"].get("count", 0) for tr in tool_results
+             if tr.get("tool") == "search_products" and isinstance(tr.get("result"), dict)),
+            default=0,
+        ),
+        "summary_cards": list(summary_cards.values()),
+        "alerts": list(alert_cards.values())[:6],
+        "recommendations": list(recommendation_cards.values())[:6],
     }
 
 

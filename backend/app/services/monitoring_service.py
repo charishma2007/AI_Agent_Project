@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.config import get_settings
+from app.database import current_tenant_owner_id
 from app.models import (
     AITaskHistory,
     BusinessReport,
@@ -23,7 +23,7 @@ from app.models import (
     ReturnRecord,
     ScheduledTask,
 )
-from app.pdf_service import generate_business_report_pdf
+from app.pdf_service import generate_business_report_pdf, tenant_file_path, tenant_file_url
 from app.services.inventory_service import get_low_stock, get_unsold_stock
 from app.services.order_billing_service import _next_sequence, get_pending_orders, get_pending_payments
 from app.services.supplier_return_service import get_pending_purchase_orders
@@ -31,6 +31,14 @@ from app.services.supplier_return_service import get_pending_purchase_orders
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _scheduled_task(db: Session, job_name: str) -> Optional[ScheduledTask]:
+    owner_id = current_tenant_owner_id()
+    names = [job_name]
+    if owner_id and owner_id != 1:
+        names.insert(0, f"{job_name}:{owner_id}")
+    return db.query(ScheduledTask).filter(ScheduledTask.job_name.in_(names)).first()
 
 
 def _upsert_alert(
@@ -43,6 +51,9 @@ def _upsert_alert(
     action_label: Optional[str] = None,
     action_prompt: Optional[str] = None,
 ) -> Notification:
+    owner_id = current_tenant_owner_id()
+    if owner_id and owner_id != 1:
+        alert_key = f"owner:{owner_id}:{alert_key}"
     existing = db.query(Notification).filter(Notification.alert_key == alert_key).first()
     now = _now()
     if existing:
@@ -190,7 +201,7 @@ def run_business_monitoring_scan(db: Session, record_history: bool = True) -> Di
         f"{unsold['count']} unsold variants."
     )
 
-    sched = db.query(ScheduledTask).filter(ScheduledTask.job_name == "business_monitoring_scan").first()
+    sched = _scheduled_task(db, "business_monitoring_scan")
     if sched:
         sched.last_run_at = now
         sched.last_status = "Completed"
@@ -361,6 +372,7 @@ def generate_business_report(
     db: Session,
     report_type: Optional[str] = "DAILY",
     generated_by: str = "OWNER_COMMAND",
+    lang: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate a real persisted business report with PDF and CSV files."""
     rt = (report_type or "DAILY").upper()
@@ -368,6 +380,10 @@ def generate_business_report(
     summary = get_sales_summary(db, period=period_map.get(rt, "today"))
     recs = generate_recommendations(db)
     unsold = get_unsold_stock(db)
+
+    if not lang:
+        biz = db.query(BusinessSettings).first()
+        lang = biz.language if biz and biz.language in ("en", "te", "hi") else "en"
 
     now = _now()
     rep_num = _next_sequence(db, BusinessReport, BusinessReport.report_number, "RPT-", 1001)
@@ -397,18 +413,17 @@ def generate_business_report(
         "metrics": metrics_payload,
         "recommendations": [r["title"] for r in recs],
     }
-    pdf_url = generate_business_report_pdf(rep_num, title, pdf_data)
+    pdf_url = generate_business_report_pdf(rep_num, title, pdf_data, lang=lang)
 
     # Also write CSV export
-    settings = get_settings()
     csv_filename = f"{rep_num}.csv"
-    csv_path = settings.pdfs_dir / csv_filename
+    csv_path = tenant_file_path(csv_filename)
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(["Metric", "Value"])
         for k, v in metrics_payload.items():
             writer.writerow([k, v])
-    csv_url = f"/pdfs/{csv_filename}"
+    csv_url = tenant_file_url(csv_filename)
 
     full_summary = {
         **summary,
@@ -438,7 +453,7 @@ def generate_business_report(
             "View Report",
             "Show me today's generated business report summary.",
         )
-        sched = db.query(ScheduledTask).filter(ScheduledTask.job_name == "daily_business_report").first()
+        sched = _scheduled_task(db, "daily_business_report")
         if sched:
             sched.last_run_at = now
             sched.last_status = "Completed"

@@ -9,7 +9,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
@@ -17,7 +17,7 @@ from app.agent.action_executor import cancel_pending_action, confirm_pending_act
 from app.agent.orchestrator import run_agent_turn
 from app.auth import get_current_owner
 from app.config import get_settings
-from app.database import SessionLocal, get_db
+from app.database import SessionLocal, get_db, tenant_scope
 from app.models import AIConversation, AIMessage, BusinessOwner, BusinessSettings, PendingAction
 
 router = APIRouter(prefix="/api/agent", tags=["Central AI Agent"])
@@ -114,6 +114,11 @@ def get_conversation_detail(
     messages_out = []
     for m in sorted(conv.messages, key=lambda x: x.created_at):
         cards = json.loads(m.structured_cards_json) if m.structured_cards_json else None
+        if cards and cards.get("documents"):
+            for document in cards["documents"]:
+                url = document.get("url", "")
+                if url.startswith("/pdfs/"):
+                    document["url"] = f"/api/legacy-business-files/{Path(url).name}"
         if cards and cards.get("pending_actions"):
             for pa in cards["pending_actions"]:
                 tok = pa.get("action_token")
@@ -123,7 +128,17 @@ def get_conversation_detail(
             "id": m.id,
             "role": m.role,
             "content": m.content,
-            "attachments": json.loads(m.attachments_json) if m.attachments_json else [],
+            "attachments": [
+                {
+                    **attachment,
+                    "url": (
+                        f"/api/agent/legacy-uploads/{Path(attachment['url']).name}"
+                        if attachment.get("url", "").startswith("/uploads/attachments/")
+                        else attachment.get("url")
+                    ),
+                }
+                for attachment in (json.loads(m.attachments_json) if m.attachments_json else [])
+            ],
             "stages": json.loads(m.execution_stages_json) if m.execution_stages_json else [],
             "cards": cards,
             "created_at": m.created_at.isoformat(),
@@ -153,15 +168,46 @@ async def upload_attachment(
         raise HTTPException(status_code=400, detail="File exceeds 10MB upload limit.")
 
     unique_name = f"{uuid.uuid4().hex[:10]}_{orig_name.replace(' ', '_')}"
-    dest = settings.uploads_dir / "attachments" / unique_name
+    owner_dir = settings.uploads_dir / "attachments" / str(_owner.id)
+    owner_dir.mkdir(parents=True, exist_ok=True)
+    dest = owner_dir / unique_name
     dest.write_bytes(data)
 
     return {
         "filename": orig_name,
-        "url": f"/uploads/attachments/{unique_name}",
+        "url": f"/api/agent/uploads/{_owner.id}/{unique_name}",
         "content_type": file.content_type or "application/octet-stream",
         "size_bytes": len(data),
     }
+
+
+@router.get("/uploads/{owner_id}/{filename}")
+def get_owner_upload(
+    owner_id: int,
+    filename: str,
+    owner: BusinessOwner = Depends(get_current_owner),
+):
+    if owner_id != owner.id or Path(filename).name != filename:
+        raise HTTPException(status_code=404, detail="Uploaded file not found.")
+    path = get_settings().uploads_dir / "attachments" / str(owner.id) / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded file not found.")
+    return FileResponse(path)
+
+
+@router.get("/legacy-uploads/{filename}")
+def get_legacy_owner_upload(
+    filename: str,
+    db: Session = Depends(get_db),
+    owner: BusinessOwner = Depends(get_current_owner),
+):
+    first_owner = db.query(BusinessOwner.id).order_by(BusinessOwner.id).first()
+    if not first_owner or owner.id != first_owner[0] or Path(filename).name != filename:
+        raise HTTPException(status_code=404, detail="Uploaded file not found.")
+    path = get_settings().uploads_dir / "attachments" / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded file not found.")
+    return FileResponse(path)
 
 
 @router.post("/command")
@@ -202,27 +248,29 @@ async def run_command_stream(
     q: queue.Queue = queue.Queue()
     atts = [a.model_dump() for a in body.attachments]
     msg_text = body.message.strip()
+    owner_id = _owner.id
 
     def worker():
-        db = SessionLocal()
-        try:
-            conv_obj = db.query(AIConversation).filter(AIConversation.id == conv_id).first()
+        with tenant_scope(owner_id):
+            db = SessionLocal()
+            try:
+                conv_obj = db.query(AIConversation).filter(AIConversation.id == conv_id).first()
 
-            def emit_stage(label: str, state: str):
-                q.put(("stage", {"label": label, "status": state}))
+                def emit_stage(label: str, state: str):
+                    q.put(("stage", {"label": label, "status": state}))
 
-            res = run_agent_turn(
-                db,
-                conv_obj,
-                msg_text,
-                attachments=atts,
-                emit_stage=emit_stage,
-            )
-            q.put(("done", res))
-        except Exception as exc:
-            q.put(("done", {"ok": False, "error": str(exc), "conversation_id": conv_id}))
-        finally:
-            db.close()
+                res = run_agent_turn(
+                    db,
+                    conv_obj,
+                    msg_text,
+                    attachments=atts,
+                    emit_stage=emit_stage,
+                )
+                q.put(("done", res))
+            except Exception as exc:
+                q.put(("done", {"ok": False, "error": str(exc), "conversation_id": conv_id}))
+            finally:
+                db.close()
 
     threading.Thread(target=worker, daemon=True).start()
 

@@ -6,8 +6,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.image_assets import create_garment_svg
-from app.config import get_settings
+from app.database import current_tenant_owner_id
 from app.models import (
     BusinessSettings,
     Category,
@@ -138,6 +137,9 @@ def _unique_sku_prefix(db: Session, name: str) -> str:
     base = "RK-" + "".join(w[:2] for w in words[:3])[:6]
     if len(base) < 5:
         base = "RK-PRD"
+    owner_id = current_tenant_owner_id()
+    if owner_id and owner_id != 1:
+        base = f"RK{owner_id}-" + base[3:]
     candidate = base
     idx = 1
     while db.query(Product).filter(Product.sku_prefix == candidate).first():
@@ -173,11 +175,8 @@ def execute_create_product(db: Session, data: Dict[str, Any]) -> Dict[str, Any]:
     db.flush()
 
     image_url = data.get("image_url")
-    if not image_url:
-        app_settings = get_settings()
-        svg_path = app_settings.uploads_dir / "products" / f"{prefix.lower()}.svg"
-        image_url = create_garment_svg(svg_path, "shirt", "#14213D", product.name, col.name if col else cat.name)
-    db.add(ProductImage(product_id=product.id, image_url=image_url, is_primary=True))
+    if image_url:
+        db.add(ProductImage(product_id=product.id, image_url=image_url, is_primary=True))
 
     variants_input = data.get("variants") or []
     if not variants_input:

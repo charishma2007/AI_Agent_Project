@@ -80,7 +80,32 @@ python -m venv .venv
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
-On startup, FastAPI automatically creates the SQLite schema, seeds ~25 realistic demonstration products, variants, customers, suppliers, orders, quotations, purchase orders, and starts APScheduler monitoring.
+On startup, FastAPI automatically creates the SQLite schema, adds any missing invoice WhatsApp metadata columns without replacing existing rows, seeds ~25 realistic demonstration products, variants, customers, suppliers, orders, quotations, purchase orders, and starts APScheduler monitoring.
+
+The demo seeder tops up missing sample records on an existing catalog without replacing real records, and repeated starts do not duplicate samples. Product photos are stored locally under `backend/uploads/products/`; see `IMAGE_SOURCES.txt` in that folder for the source and license details.
+
+### Owner accounts and email delivery
+
+Owners can register at `/register` without administrator approval. Registration creates a separate business workspace and requires email verification before sign-in. Each new, empty owner workspace receives an isolated starter dataset with 25 clothing products, variant-level stock and pricing, product-specific photos, connected sales and billing, supplier offers and purchase orders, returns and exchanges, and a sample report with alerts. Existing owner accounts and records are not modified or reseeded. Business records, AI conversations, uploads, generated reports, and documents are scoped to the authenticated owner; legacy records are retained under the original seeded owner during startup migration.
+
+The AI Agent continues to answer from live owner-scoped tools. Its generated Markdown and structured tool results are rendered as readable tables, product cards, metric cards, and status badges rather than exposing raw JSON or Markdown syntax.
+
+Configure the following SMTP settings in `.env` to deliver verification and password-reset links. Registration will return an explicit service error until email delivery is configured.
+
+```env
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USERNAME=your_smtp_username
+SMTP_PASSWORD=your_smtp_password
+SMTP_FROM_EMAIL=accounts@example.com
+SMTP_USE_TLS=true
+FRONTEND_BASE_URL=http://localhost:5173
+AUTH_TOKEN_EXPIRE_MINUTES=30
+```
+
+For Gmail, use `smtp.gmail.com`, port `587`, and TLS. Set `SMTP_USERNAME` and `SMTP_FROM_EMAIL` to the sending Gmail address, and use a Google App Password in `SMTP_PASSWORD` (enter its 16 characters without display spaces). The backend reads `.env` from the repository root; `.env.example` is only a template. Restart the backend after updating `.env`.
+
+In production, use a unique high-entropy `JWT_SECRET_KEY`, serve the application over HTTPS, and configure the SMTP sender with your email provider. The example environment file contains placeholders only.
 
 ### 2. Frontend Setup
 ```powershell

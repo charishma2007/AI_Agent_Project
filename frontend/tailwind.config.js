@@ -6,17 +6,21 @@ export default {
     extend: {
       colors: {
         navy: '#14213D',
-        ivory: '#FAF9F6',
-        beige: '#E8DFD3',
+        ivory: '#F6F9FC',
+        beige: '#DFE8F1',
         gold: '#C9A66B',
-        charcoal: '#222222',
+        charcoal: '#344454',
+        softBlue: '#EAF3FB',
+        accentBlue: '#557FA5',
+        softGreen: '#EAF5EE',
+        softLavender: '#F1EEFA',
       },
       fontFamily: {
         serif: ['"Playfair Display"', 'Georgia', 'serif'],
         sans: ['Inter', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
-        luxury: '0 8px 30px -10px rgba(20, 33, 61, 0.08)',
+        luxury: '0 3px 16px -8px rgba(39, 69, 101, 0.10)',
       },
     },
   },

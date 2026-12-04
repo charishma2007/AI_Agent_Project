@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.database import current_tenant_owner_id
 from app.models import (
     BusinessSettings,
     Customer,
@@ -18,7 +19,14 @@ from app.models import (
     Quotation,
     QuotationItem,
 )
-from app.pdf_service import generate_invoice_pdf, generate_quotation_pdf
+from app.pdf_service import generate_invoice_pdf, generate_payment_receipt_pdf, generate_quotation_pdf
+
+
+def _active_doc_lang(db: Session) -> str:
+    s = db.query(BusinessSettings).first()
+    if s and s.language in ("en", "te", "hi"):
+        return s.language
+    return "en"
 
 
 def _now() -> datetime:
@@ -26,14 +34,16 @@ def _now() -> datetime:
 
 
 def _next_sequence(db: Session, model: Any, col: Any, prefix: str, start_num: int = 1001) -> str:
+    owner_id = current_tenant_owner_id()
+    scoped_prefix = f"{prefix}{owner_id}-" if owner_id and owner_id != 1 else prefix
     rows = db.query(col).all()
     max_num = start_num - 1
     for (val,) in rows:
-        if val and val.startswith(prefix):
-            tail = val[len(prefix):]
+        if val and val.startswith(scoped_prefix):
+            tail = val[len(scoped_prefix):]
             if tail.isdigit():
                 max_num = max(max_num, int(tail))
-    return f"{prefix}{max_num + 1}"
+    return f"{scoped_prefix}{max_num + 1}"
 
 
 def find_customer(db: Session, query: Optional[str] = None, customer_type: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -345,7 +355,7 @@ def execute_create_order(db: Session, data: Dict[str, Any]) -> Dict[str, Any]:
     db.flush()
     db.refresh(order)
     db.refresh(invoice)
-    invoice.pdf_path = generate_invoice_pdf(invoice)
+    invoice.pdf_path = generate_invoice_pdf(invoice, lang=_active_doc_lang(db))
     db.flush()
 
     affected.append(f"Invoice {inv_num}")
@@ -531,7 +541,7 @@ def execute_generate_quotation(db: Session, data: Dict[str, Any]) -> Dict[str, A
         ))
     db.flush()
     db.refresh(quotation)
-    quotation.pdf_path = generate_quotation_pdf(quotation)
+    quotation.pdf_path = generate_quotation_pdf(quotation, lang=_active_doc_lang(db))
     db.flush()
 
     return {
@@ -610,7 +620,7 @@ def execute_generate_invoice(db: Session, order_number: str) -> Dict[str, Any]:
         db.add(inv)
         db.flush()
         db.refresh(inv)
-        inv.pdf_path = generate_invoice_pdf(inv)
+        inv.pdf_path = generate_invoice_pdf(inv, lang=_active_doc_lang(db))
         db.flush()
 
     return {
@@ -664,11 +674,15 @@ def execute_record_payment(db: Session, order_number: str, amount: float, paymen
         reference_note=reference_note or f"Owner-confirmed payment for {order.order_number}",
     )
     db.add(payment)
+    db.flush()
+    db.refresh(payment)
+    doc_lang = _active_doc_lang(db)
+    receipt_pdf = generate_payment_receipt_pdf(payment, lang=doc_lang)
 
     if order.invoice:
         order.invoice.paid_amount = order.paid_amount
         order.invoice.balance_due = new_balance
-        order.invoice.pdf_path = generate_invoice_pdf(order.invoice)
+        order.invoice.pdf_path = generate_invoice_pdf(order.invoice, lang=doc_lang)
 
     if new_balance <= 0.01:
         db.query(Notification).filter(Notification.alert_key == f"payment_due:{order.id}").update(
@@ -681,6 +695,7 @@ def execute_record_payment(db: Session, order_number: str, amount: float, paymen
         "payment_number": pay_num,
         "order_number": order.order_number,
         "amount_paid": amt,
+        "pdf_url": receipt_pdf,
         "before_state": {"paid_amount": prev_paid, "balance_due": balance},
         "after_state": {"paid_amount": order.paid_amount, "balance_due": new_balance, "payment_status": order.payment_status},
         "affected_records": [f"Payment {pay_num} (Rs. {amt:,.2f}) on {order.order_number}"],

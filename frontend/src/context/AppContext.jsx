@@ -1,17 +1,27 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, getStoredToken, setStoredToken, streamAgentCommand } from '../api';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { apiFetch, getStoredToken, openAuthenticatedFile, setStoredToken, streamAgentCommand } from '../api';
+import {
+  SUPPORTED_LANGUAGES,
+  getSavedLanguage,
+  normalizeLanguage,
+  saveLanguage,
+  translate,
+  translateStatus,
+} from '../i18n';
 
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
   const [owner, setOwner] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [language, setLanguageState] = useState(() => getSavedLanguage());
+  const [documentLanguage, setDocumentLanguage] = useState(() => getSavedLanguage());
   const [settings, setSettings] = useState({
     business_name: 'RK Fashion World',
     tagline: 'You Command. AI Executes.',
     mode: 'retail',
     theme: 'light',
-    language: 'en',
+    language: getSavedLanguage(),
     notifications_enabled: true,
   });
   const [agentStatus, setAgentStatus] = useState({ available: true, model: '', message: 'Checking...' });
@@ -21,10 +31,14 @@ export function AppProvider({ children }) {
   const [messages, setMessages] = useState([]);
   const [isExecuting, setIsExecuting] = useState(false);
   const [liveStages, setLiveStages] = useState([]);
+  const commandInFlightRef = useRef(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [prefillPrompt, setPrefillPrompt] = useState('');
   const [syncVersion, setSyncVersion] = useState(0);
   const [toast, setToast] = useState(null);
+
+  const t = useCallback((key, vars = {}) => translate(language, key, vars), [language]);
+  const tStatus = useCallback((status) => translateStatus(language, status), [language]);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ id: Date.now(), message, type });
@@ -35,15 +49,40 @@ export function AppProvider({ children }) {
     setSyncVersion((v) => v + 1);
   }, []);
 
-  // Apply light/dark theme on documentElement
+  // Apply light/dark theme and html lang
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
-  }, [settings.theme]);
+    root.lang = language;
+  }, [settings.theme, language]);
+
+  const setLanguage = useCallback(
+    async (nextLang) => {
+      const code = saveLanguage(nextLang);
+      setLanguageState(code);
+      setDocumentLanguage(code);
+      setSettings((prev) => ({ ...prev, language: code }));
+      const langObj = SUPPORTED_LANGUAGES.find((l) => l.code === code);
+      showToast(translate(code, 'common.langToast', { lang: langObj ? langObj.native : code }), 'info');
+
+      if (getStoredToken()) {
+        try {
+          await apiFetch('/api/settings/preferences', {
+            method: 'PATCH',
+            body: JSON.stringify({ language: code }),
+          });
+        } catch {
+          // UI preference already saved locally
+        }
+      }
+    },
+    [showToast]
+  );
 
   const loadBootstrap = useCallback(async () => {
     const token = getStoredToken();
+    const localLang = getSavedLanguage();
     if (!token) {
       setOwner(null);
       setAuthLoading(false);
@@ -58,7 +97,21 @@ export function AppProvider({ children }) {
         apiFetch('/api/agent/conversations'),
       ]);
       setOwner(me);
-      setSettings(bizSettings);
+
+      // Preserve localStorage choice if present; otherwise adopt backend setting
+      const hasStored = Boolean(localStorage.getItem('rk_ui_language'));
+      const effectiveLang = hasStored ? localLang : saveLanguage(bizSettings.language || 'en');
+      setLanguageState(effectiveLang);
+      setDocumentLanguage(effectiveLang);
+      setSettings({ ...bizSettings, language: effectiveLang });
+
+      if (hasStored && normalizeLanguage(bizSettings.language) !== effectiveLang) {
+        apiFetch('/api/settings/preferences', {
+          method: 'PATCH',
+          body: JSON.stringify({ language: effectiveLang }),
+        }).catch(() => {});
+      }
+
       setAgentStatus(status);
       setNotifications(notifs.notifications || []);
       setConversations(convs || []);
@@ -91,7 +144,9 @@ export function AppProvider({ children }) {
   useEffect(() => {
     if (syncVersion > 0) {
       refreshNotifications();
-      apiFetch('/api/settings').then(setSettings).catch(() => {});
+      apiFetch('/api/settings')
+        .then((s) => setSettings((prev) => ({ ...s, language: prev.language || getSavedLanguage() })))
+        .catch(() => {});
     }
   }, [syncVersion, refreshNotifications]);
 
@@ -106,22 +161,53 @@ export function AppProvider({ children }) {
     return data.owner;
   };
 
-  const logout = () => {
-    setStoredToken('');
-    setOwner(null);
-    setMessages([]);
-    setConversations([]);
-    setActiveConversationId(null);
+  const logout = async ({ sessionAlreadyRevoked = false } = {}) => {
+    let logoutError = null;
+    try {
+      if (!sessionAlreadyRevoked && getStoredToken()) {
+        await apiFetch('/api/auth/logout', { method: 'POST' });
+      }
+    } catch (err) {
+      logoutError = err;
+    } finally {
+      setStoredToken('');
+      setOwner(null);
+      setMessages([]);
+      setConversations([]);
+      setActiveConversationId(null);
+      // Keep localStorage language preference intact across logout/login!
+    }
+    if (logoutError) showToast('Signed out locally, but the server could not confirm session revocation.', 'error');
   };
 
+  const setOwnerProfile = (profile) => setOwner(profile);
+
   const updatePreferences = async (patch) => {
+    if (patch.language) {
+      await setLanguage(patch.language);
+      return;
+    }
     const updated = await apiFetch('/api/settings/preferences', {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
     setSettings((prev) => ({ ...prev, ...updated }));
     if (patch.mode) {
-      showToast(`Switched to ${patch.mode.toUpperCase()} business mode`, 'info');
+      showToast(t('common.modeToast', { mode: tStatus(patch.mode) }), 'info');
+    }
+  };
+
+  const openDocumentPdf = async (docType, docNumber, langOverride = null) => {
+    const targetLang = normalizeLanguage(langOverride || documentLanguage || language);
+    try {
+      const res = await apiFetch(`/api/documents/${docType}/${encodeURIComponent(docNumber)}/render?lang=${targetLang}`, {
+        method: 'POST',
+      });
+      if (res.pdf_url) {
+        await openAuthenticatedFile(res.pdf_url);
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
     }
   };
 
@@ -141,8 +227,9 @@ export function AppProvider({ children }) {
 
   const sendCommand = async (text, attachments = []) => {
     const trimmed = (text || '').trim();
-    if (!trimmed || isExecuting) return null;
+    if (!trimmed || isExecuting || commandInFlightRef.current) return null;
 
+    commandInFlightRef.current = true;
     setIsExecuting(true);
     setLiveStages([{ label: 'Understanding instruction', status: 'in_progress' }]);
 
@@ -202,19 +289,24 @@ export function AppProvider({ children }) {
       }
       return result;
     } catch (err) {
+      const errorMessage =
+        err instanceof TypeError && /fetch|network/i.test(err.message)
+          ? t('agent.commandNetworkError')
+          : err.message || t('agent.executionFailed');
       setMessages((prev) => [
         ...prev,
         {
           id: `err-${Date.now()}`,
           role: 'assistant',
-          content: err.message,
+          content: errorMessage,
           isError: true,
           created_at: new Date().toISOString(),
         },
       ]);
-      showToast(err.message, 'error');
+      showToast(errorMessage, 'error');
       return null;
     } finally {
+      commandInFlightRef.current = false;
       setIsExecuting(false);
       setLiveStages([]);
     }
@@ -228,7 +320,7 @@ export function AppProvider({ children }) {
         setMessages(detail.messages || []);
       }
       triggerSync();
-      showToast(res.already_executed ? res.message : `Executed & verified: ${res.title}`, 'success');
+      showToast(res.already_executed ? res.message : t('common.executedToast', { title: res.title }), 'success');
       return res;
     } catch (err) {
       showToast(err.message, 'error');
@@ -243,7 +335,7 @@ export function AppProvider({ children }) {
         const detail = await apiFetch(`/api/agent/conversations/${activeConversationId}`);
         setMessages(detail.messages || []);
       }
-      showToast('Pending operation cancelled.', 'info');
+      showToast(t('common.cancelledToast'), 'info');
       return res;
     } catch (err) {
       showToast(err.message, 'error');
@@ -270,6 +362,13 @@ export function AppProvider({ children }) {
       value={{
         owner,
         authLoading,
+        language,
+        setLanguage,
+        documentLanguage,
+        setDocumentLanguage,
+        t,
+        tStatus,
+        openDocumentPdf,
         settings,
         agentStatus,
         notifications,
@@ -288,6 +387,7 @@ export function AppProvider({ children }) {
         triggerSync,
         login,
         logout,
+        setOwnerProfile,
         updatePreferences,
         selectConversation,
         startNewConversation,

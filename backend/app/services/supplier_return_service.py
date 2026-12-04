@@ -119,6 +119,10 @@ def compare_suppliers(db: Session, product_query: str, quantity: int = 50) -> Di
     for o in offers:
         total_cost = round(o.unit_cost * quantity, 2)
         moq_ok = quantity >= o.min_order_qty
+        supplier_notes = o.supplier.notes or ""
+        payment_terms = None
+        if "Payment terms:" in supplier_notes:
+            payment_terms = supplier_notes.split("Payment terms:", 1)[1].strip().rstrip(".")
         rows.append({
             "supplier_id": o.supplier_id,
             "supplier_code": o.supplier.supplier_code,
@@ -129,7 +133,9 @@ def compare_suppliers(db: Session, product_query: str, quantity: int = 50) -> Di
             "min_order_qty": o.min_order_qty,
             "moq_satisfied": moq_ok,
             "lead_time_days": o.lead_time_days,
-            "rating": o.supplier.rating,
+            "rating": o.supplier.rating if o.supplier.rating > 0 else None,
+            "payment_terms": payment_terms,
+            "supplier_notes": supplier_notes,
         })
     eligible = [r for r in rows if r["moq_satisfied"]]
     recommended = eligible[0] if eligible else rows[0]

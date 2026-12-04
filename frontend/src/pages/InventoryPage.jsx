@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Package, Search, Sparkles } from 'lucide-react';
+import { AlertTriangle, Search, Sparkles } from 'lucide-react';
 import { apiFetch, formatDateTime } from '../api';
+import ProductPhoto from '../components/ProductPhoto';
 import { useApp } from '../context/AppContext';
 
 export default function InventoryPage() {
-  const { syncVersion, openAgentWithPrompt } = useApp();
+  const { syncVersion, openAgentWithPrompt, t, tStatus } = useApp();
   const [data, setData] = useState(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -25,19 +26,17 @@ export default function InventoryPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif text-2xl font-bold text-navy dark:text-ivory">Inventory &amp; Stock</h1>
-          <p className="text-xs text-charcoal/65 dark:text-beige/65">
-            Size-wise and colour-wise inventory synchronized with the Central AI Agent. No manual stock edit forms.
-          </p>
+          <h1 className="font-serif text-2xl font-bold text-navy dark:text-ivory">{t('inventory.title')}</h1>
+          <p className="text-xs text-charcoal/65 dark:text-beige/65">{t('inventory.subtitle')}</p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {[
-            { label: 'Update Stock with AI', prompt: 'Add 20 XL Blue Cotton Casual Shirts to inventory.' },
-            { label: 'Check Stock Availability', prompt: 'Check stock availability for Women\'s Printed Tunic in Ivory.' },
-            { label: 'Identify Low Stock', prompt: 'Identify all low-stock and out-of-stock clothing variants.' },
-            { label: 'Analyze Unsold Inventory', prompt: 'Analyze products unsold for over 90 days and suggest clearance discounts.' },
-            { label: 'Prepare Restock Plan', prompt: 'Prepare a restock plan for all low-stock clothing products.' },
+            { label: t('inventory.btnUpdate'), prompt: 'Add 20 XL Blue Cotton Casual Shirts to inventory.' },
+            { label: t('inventory.btnCheck'), prompt: "Check stock availability for Women's Printed Tunic in Ivory." },
+            { label: t('inventory.btnLow'), prompt: 'Identify all low-stock and out-of-stock clothing variants.' },
+            { label: t('inventory.btnUnsold'), prompt: 'Analyze products unsold for over 90 days and suggest clearance discounts.' },
+            { label: t('inventory.btnRestock'), prompt: 'Prepare a restock plan for all low-stock clothing products.' },
           ].map((btn) => (
             <button
               key={btn.label}
@@ -51,27 +50,25 @@ export default function InventoryPage() {
         </div>
       </div>
 
-      {/* Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-beige dark:border-white/10 bg-white dark:bg-[#141C2F] p-4 shadow-luxury">
-          <div className="text-xs opacity-65">Total Variants</div>
+          <div className="text-xs opacity-65">{t('inventory.totalVariants')}</div>
           <div className="mt-1 font-serif text-xl font-bold">{summary.total_variants ?? 0}</div>
         </div>
         <div className="rounded-2xl border border-beige dark:border-white/10 bg-white dark:bg-[#141C2F] p-4 shadow-luxury">
-          <div className="text-xs opacity-65">Total Available Units</div>
+          <div className="text-xs opacity-65">{t('inventory.totalUnits')}</div>
           <div className="mt-1 font-serif text-xl font-bold">{summary.total_units ?? 0}</div>
         </div>
         <div className="rounded-2xl border border-beige dark:border-white/10 bg-white dark:bg-[#141C2F] p-4 shadow-luxury">
-          <div className="text-xs text-amber-600">Low Stock Variants</div>
+          <div className="text-xs text-amber-600">{t('inventory.lowStock')}</div>
           <div className="mt-1 font-serif text-xl font-bold text-amber-600">{summary.low_stock_count ?? 0}</div>
         </div>
         <div className="rounded-2xl border border-beige dark:border-white/10 bg-white dark:bg-[#141C2F] p-4 shadow-luxury">
-          <div className="text-xs text-red-600">Out of Stock</div>
+          <div className="text-xs text-red-600">{t('inventory.outOfStock')}</div>
           <div className="mt-1 font-serif text-xl font-bold text-red-600">{summary.out_of_stock_count ?? 0}</div>
         </div>
       </div>
 
-      {/* Filters & View Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <button
@@ -80,7 +77,7 @@ export default function InventoryPage() {
               tab === 'stock' ? 'bg-navy text-ivory dark:bg-gold dark:text-navy' : 'border border-beige dark:border-white/15'
             }`}
           >
-            Variant Stock Levels
+            {t('inventory.tabLevels')}
           </button>
           <button
             onClick={() => setTab('history')}
@@ -88,7 +85,7 @@ export default function InventoryPage() {
               tab === 'history' ? 'bg-navy text-ivory dark:bg-gold dark:text-navy' : 'border border-beige dark:border-white/15'
             }`}
           >
-            Stock Transaction History ({transactions.length})
+            {t('inventory.tabHistory')} ({transactions.length})
           </button>
         </div>
 
@@ -99,7 +96,7 @@ export default function InventoryPage() {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search SKU, product, color..."
+                placeholder={t('inventory.searchPlaceholder')}
                 className="rounded-xl border border-beige dark:border-white/15 bg-white dark:bg-[#141C2F] pl-8 pr-3 py-1.5 text-xs outline-none focus:border-gold"
               />
             </div>
@@ -108,10 +105,10 @@ export default function InventoryPage() {
               onChange={(e) => setStatusFilter(e.target.value)}
               className="rounded-xl border border-beige dark:border-white/15 bg-white dark:bg-[#141C2F] px-3 py-1.5 text-xs"
             >
-              <option value="">All Statuses</option>
-              <option value="In Stock">In Stock</option>
-              <option value="Low Stock">Low Stock</option>
-              <option value="Out of Stock">Out of Stock</option>
+              <option value="">{t('inventory.allStatuses')}</option>
+              <option value="In Stock">{t('inventory.inStock')}</option>
+              <option value="Low Stock">{t('inventory.lowStockStatus')}</option>
+              <option value="Out of Stock">{t('inventory.outOfStockStatus')}</option>
             </select>
           </div>
         )}
@@ -122,22 +119,28 @@ export default function InventoryPage() {
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-beige dark:border-white/10 bg-ivory/70 dark:bg-white/5 text-left">
-                <th className="px-4 py-3">Product</th>
-                <th className="px-4 py-3">SKU</th>
-                <th className="px-4 py-3">Category</th>
-                <th className="px-4 py-3">Size</th>
-                <th className="px-4 py-3">Colour</th>
-                <th className="px-4 py-3">Available</th>
-                <th className="px-4 py-3">Threshold</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Last Updated</th>
+                <th className="px-4 py-3">{t('inventory.colProduct')}</th>
+                <th className="px-4 py-3">{t('inventory.colSku')}</th>
+                <th className="px-4 py-3">{t('inventory.colCategory')}</th>
+                <th className="px-4 py-3">{t('inventory.colSize')}</th>
+                <th className="px-4 py-3">{t('inventory.colColor')}</th>
+                <th className="px-4 py-3">{t('inventory.colAvailable')}</th>
+                <th className="px-4 py-3">{t('inventory.colThreshold')}</th>
+                <th className="px-4 py-3">{t('inventory.colStatus')}</th>
+                <th className="px-4 py-3">{t('inventory.colLastUpdated')}</th>
               </tr>
             </thead>
             <tbody>
               {variants.map((v) => (
                 <tr key={v.variant_id} className="border-t border-beige/60 dark:border-white/5 hover:bg-ivory/40 dark:hover:bg-white/5">
                   <td className="px-4 py-2.5 flex items-center gap-2.5">
-                    {v.image_url && <img src={v.image_url} alt={v.product_name} className="h-9 w-9 rounded-lg object-cover border border-beige" />}
+                    <ProductPhoto
+                      src={v.image_url}
+                      alt={v.product_name}
+                      className="h-9 w-9 rounded-lg object-cover border border-beige"
+                      fallbackClassName="flex h-9 w-9 items-center justify-center rounded-lg border border-beige bg-softBlue/60 text-slate-400 dark:bg-[#0D1321] dark:text-beige/45"
+                      iconClassName="h-4 w-4"
+                    />
                     <span className="font-semibold">{v.product_name}</span>
                   </td>
                   <td className="px-4 py-2.5 font-mono text-[11px]">{v.sku}</td>
@@ -157,7 +160,7 @@ export default function InventoryPage() {
                       }`}
                     >
                       {v.status === 'Low Stock' && <AlertTriangle className="h-3 w-3" />}
-                      {v.status}
+                      {tStatus(v.status)}
                     </span>
                   </td>
                   <td className="px-4 py-2.5 opacity-65">{formatDateTime(v.updated_at)}</td>
@@ -171,27 +174,27 @@ export default function InventoryPage() {
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-beige dark:border-white/10 bg-ivory/70 dark:bg-white/5 text-left">
-                <th className="px-4 py-3">SKU</th>
-                <th className="px-4 py-3">Product</th>
-                <th className="px-4 py-3">Change</th>
-                <th className="px-4 py-3">Previous → New</th>
-                <th className="px-4 py-3">Type</th>
-                <th className="px-4 py-3">Reason</th>
-                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">{t('inventory.colSku')}</th>
+                <th className="px-4 py-3">{t('inventory.colProduct')}</th>
+                <th className="px-4 py-3">{t('inventory.colChange')}</th>
+                <th className="px-4 py-3">{t('inventory.colPrevNew')}</th>
+                <th className="px-4 py-3">{t('inventory.colType')}</th>
+                <th className="px-4 py-3">{t('inventory.colReason')}</th>
+                <th className="px-4 py-3">{t('inventory.colDate')}</th>
               </tr>
             </thead>
             <tbody>
-              {transactions.map((t) => (
-                <tr key={t.id} className="border-t border-beige/60 dark:border-white/5">
-                  <td className="px-4 py-2.5 font-mono">{t.sku}</td>
-                  <td className="px-4 py-2.5 font-medium">{t.product_name} ({t.size})</td>
-                  <td className={`px-4 py-2.5 font-bold ${t.change_qty >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
-                    {t.change_qty >= 0 ? `+${t.change_qty}` : t.change_qty}
+              {transactions.map((tx) => (
+                <tr key={tx.id} className="border-t border-beige/60 dark:border-white/5">
+                  <td className="px-4 py-2.5 font-mono">{tx.sku}</td>
+                  <td className="px-4 py-2.5 font-medium">{tx.product_name} ({tx.size})</td>
+                  <td className={`px-4 py-2.5 font-bold ${tx.change_qty >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                    {tx.change_qty >= 0 ? `+${tx.change_qty}` : tx.change_qty}
                   </td>
-                  <td className="px-4 py-2.5">{t.previous_qty} → {t.new_qty}</td>
-                  <td className="px-4 py-2.5">{t.reference_type}</td>
-                  <td className="px-4 py-2.5">{t.reason}</td>
-                  <td className="px-4 py-2.5 opacity-65">{formatDateTime(t.created_at)}</td>
+                  <td className="px-4 py-2.5">{tx.previous_qty} → {tx.new_qty}</td>
+                  <td className="px-4 py-2.5">{tx.reference_type}</td>
+                  <td className="px-4 py-2.5">{tx.reason}</td>
+                  <td className="px-4 py-2.5 opacity-65">{formatDateTime(tx.created_at)}</td>
                 </tr>
               ))}
             </tbody>
